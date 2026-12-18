@@ -34,6 +34,20 @@ The only supported integration boundary with the separate Solus/ctx projects is 
 
 The password is an authorization boundary: an external process given the password can decrypt vault contents, so users should grant access only to software they trust. An older copy of a password-wrapped header may still permit access even after a password change; see [SECURITY.md](SECURITY.md).
 
+## Planned memory indexing and automatic tagging
+
+The current baseline already builds an in-memory hash index of normalized words to dates and supports explicit people/topic tags. The next version should extend it into an entry-level inverted index, not rely on scanning the full journal or supplying all notes to the language model.
+
+- After a successful transcription or typed note, optionally run a user-selected local model to propose a bounded list of descriptive tags, entities and topics. Keep the original note authoritative, record whether tags are generated or manual, and allow corrections, custom tags and disabling automatic tagging.
+- Normalize tag aliases, case and inflected words (e.g., `book-idea`, `writing`, `novel`, `story concept`). Keep user-managed aliases and allow the query model to propose related search terms, without treating inferred labels as facts.
+- Maintain hash-backed posting lists from normalized terms and tags to stable entry IDs (not merely dates). Token and tag lookup should take expected O(1) time per key; collecting, intersecting or ranking the postings costs additional time proportional to the candidates. Maintain a date index for range filters.
+- Incrementally index new entries and update postings when an entry is edited, corrected, deleted or re-imported. Reuse unchanged derived metadata, with a version/fingerprint for invalidation. If the local model is unavailable, literal keyword retrieval must still work.
+- Encrypt generated tags and persisted index data within the vault; only hold decrypted indexes in RAM during an unlocked session. Never place sensitive tags in cleartext filenames, logs or shared caches.
+- For a query such as "What book ideas have I come up with?", expand to relevant tags/keywords, retrieve and rank matching individual entries, then let the local model review the selected evidence. An exhaustive query should process matches in bounded batches (or provide a paginated source list), deduplicate related ideas and cite recording dates/timestamps; identify incomplete coverage rather than claiming every idea was found.
+- Use synthetic fixtures to test tagging, synonym/alias lookup, index invalidation, long journals, retrieval recall, and bounded model context. Benchmark indexing cost, lookup latency and tokens used against a full-journal scan before claiming performance gains.
+
+Automatic tagging and entry-level retrieval are planned improvements; the existing version does not automatically classify every transcript.
+
 ## First use
 1. Install the signed development APK. Enable installation from your file manager just for the install if Android asks.
 2. Choose a **local** folder, preferably Internal storage / Documents / Solus. The app only receives read/write access to the directory you choose. It creates Daily and Audio inside that directory.
@@ -111,6 +125,7 @@ The repository workflow checks regressions, builds an unsigned ARM64 APK and que
 - [ ] Audit native and Java security; add tests for ciphertext corruption, crash/interruption during migration and rotation of password wraps, lock/unlock timing, document providers and biometric invalidation.
 - [ ] Improve vault onboarding and model installation without adding automatic downloads, accounts or telemetry; explain model provenance, storage space and optional hash verification.
 - [ ] Review [Play target requirements](https://developer.android.com/google/play/requirements/target-sdk), permission declarations (especially background Wi-Fi/alarms), Data safety and the [privacy policy draft](PRIVACY-POLICY-DRAFT.md).
+- [ ] Implement automatic local transcript tagging and an incrementally maintained entry-level hash/inverted index, with encrypted derived metadata, editable labels and exhaustive batch retrieval for topic queries.
 - [ ] Add an explicit voice-command mode alongside journaling, with validated local reminder actions, confirmation for ambiguous or destructive requests, and a separate command history; ordinary memos remain notes.
 - [ ] Plan the standalone cross-platform desktop edition, model selection, vault-format interoperability and the optional external read-only `ctx decrypt` interface. These are future capabilities, not requirements for publishing the existing Android beta.
 - [ ] Run a closed beta covering migration, recording, offline inference, reminders and signed updates before any production submission.
