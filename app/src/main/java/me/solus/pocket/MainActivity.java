@@ -31,16 +31,22 @@ public class MainActivity extends Activity {
     String screen="capture"; WavRecorder recorder; ZonedDateTime recordTime; File recording; volatile boolean busy=false, importing=false; volatile String captureStatus="";
     LocalDate editDate; EditText editor; String editBase,editTree; boolean updatingEditor=false; Runnable autosave; boolean editDirty=false;
     MediaPlayer player; final File[] modelFiles=new File[2]; volatile String memoryAnswer=""; List<MemoryIndex.Hit> memoryHits=new ArrayList<>(); String memoryQuestion=""; boolean memoryWorking=false; int memorySourcePage=0;
-    boolean vaultBusy=false,background=false,pickerOpen=false,lockPending=false;
+    boolean vaultBusy=false,background=false,pickerOpen=false,lockPending=false;volatile boolean disposed=false;
     CancellationSignal biometricCancel;AlertDialog activeDialog;
+    final VaultLockTimer lockTimer=new VaultLockTimer();
+    final Runnable autoLock=()->checkAutoLock();
+    final Runnable lockRetry=()->{if(lockPending)lockVault();};
 
 
     @Override public void onCreate(Bundle b){
-        super.onCreate(b);if(!TranscriptionQueue.running()){File[] stale=getCacheDir().listFiles((d,n)->n.matches("(play|queued)-.*\\.wav"));if(stale!=null)for(File f:stale)f.delete();}store=new NoteStore(this);store.releaseStaleGrants();applyPrivacy(getWindow());modelFiles[0]=new File(getFilesDir(),"memory.gguf");modelFiles[1]=new File(getFilesDir(),"speech.bin");
+        super.onCreate(b);if(!TranscriptionQueue.running()){File[] stale=getCacheDir().listFiles((d,n)->n.matches("(play|queued)-.*\\.wav"));if(stale!=null)for(File f:stale)f.delete();}store=new NoteStore(this);store.lock();store.releaseStaleGrants();applyPrivacy(getWindow());modelFiles[0]=new File(getFilesDir(),"memory.gguf");modelFiles[1]=new File(getFilesDir(),"speech.bin");
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         HomeMonitor.channels(this);Reminders.channel(this);TranscriptionQueue.wake(this);Reminders.schedule(this,false);if(!store.ready())showGate();else if("me.solus.pocket.SHOW_REMINDERS".equals(getIntent().getAction()))showReminders();else showCapture();main.post(tick);
     }
-    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(!store.ready()){showGate();return;}if(recorder==null&&flushEdit()){if("me.solus.pocket.SHOW_REMINDERS".equals(i.getAction()))showReminders();else showCapture();}}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);
+        if(!ensureFolder())return;
+        if("me.solus.pocket.SHOW_REMINDERS".equals(i.getAction())&&recorder==null&&flushEdit())showReminders();
+    }
     private final Runnable tick=new Runnable(){public void run(){if(clock!=null&&"capture".equals(screen)){ZonedDateTime now=ZonedDateTime.now();clock.setText(now.format(DateTimeFormatter.ofPattern("h:mm a")));if(dateLabel!=null)dateLabel.setText(now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")));}if(queueLabel!=null)queueLabel.setText(TranscriptionQueue.label(MainActivity.this));main.postDelayed(this,1000);}};
     void applyPrivacy(Window window){
         if(window==null)return;
@@ -66,7 +72,11 @@ public class MainActivity extends Activity {
     void detail(String s){add(body,text(s,14,MUTED));gap(body,8);}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void fail(Exception e){toast(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());}
-    EditText input(String hint,String value,boolean multi){EditText e=new EditText(this);e.setTextColor(FG);e.setHintTextColor(MUTED);e.setTextSize(16);e.setHint(hint);e.setText(value);e.setSingleLine(!multi);e.setGravity(Gravity.TOP|Gravity.START);e.setBackground(bordered(PANEL,14,BORDER));pad(e,14);if(multi)e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);e.setSaveEnabled(false);return e;}
+    EditText input(String hint,String value,boolean multi){EditText e=new EditText(this);e.setTextColor(FG);e.setHintTextColor(MUTED);e.setTextSize(16);e.setHint(hint);e.setText(value);e.setSingleLine(!multi);e.setGravity(Gravity.TOP|Gravity.START);e.setBackground(bordered(PANEL,14,BORDER));pad(e,14);if(multi)e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);e.setSaveEnabled(false);e.addTextChangedListener(new TextWatcher(){
+        public void beforeTextChanged(CharSequence s,int st,int count,int after){}
+        public void onTextChanged(CharSequence s,int st,int before,int count){noteInteraction();}
+        public void afterTextChanged(Editable e){}
+    });return e;}
     void base(String page,String heading,boolean bottom){
         screen=page;if("unlock".equals(page))getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);else applyPrivacy(getWindow());status=null;queueLabel=null;clock=null;dateLabel=null;mic=null;editor=null;editDate=null;
         shell=col();shell.setBackgroundColor(BG);shell.setFocusableInTouchMode(true);
@@ -79,7 +89,7 @@ public class MainActivity extends Activity {
         TextView name=title(heading,25);if("Solus".equals(heading))name.setTextColor(ACCENT);
         top.addView(name,new LinearLayout.LayoutParams(0,-2,1));
         if(!"settings".equals(page)&&!"unlock".equals(page)){TextView settings=button("Settings",()->navigate("settings"));settings.setTextSize(13);settings.setPadding(dp(12),dp(8),dp(12),dp(8));top.addView(settings);}
-        add(shell,top);divider(shell);
+        if(!"unlock".equals(page)){add(shell,top);divider(shell);}
         scroll=new ScrollView(this);scroll.setFillViewport(true);body=col();body.setPadding(dp(20),dp(20),dp(20),dp(24));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
         shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         if(bottom){divider(shell);nav=row();nav.setPadding(dp(8),dp(7),dp(8),dp(8));for(String p:new String[]{"capture","notes","memory","reminders"}){
@@ -88,7 +98,7 @@ public class MainActivity extends Activity {
         setContentView(shell);shell.requestFocus();shell.requestApplyInsets();
     }
     void navigate(String p){
-        if(!store.ready()){showGate();return;}
+        if(!ensureFolder())return;
         if(recorder!=null){toast("Stop recording first");return;}
         if(!flushEdit())return;
         hideKeyboard();
@@ -101,34 +111,70 @@ public class MainActivity extends Activity {
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});return e;
     }
     char[] takePassword(EditText e){char[] p=new char[e.length()];e.getText().getChars(0,e.length(),p,0);e.setText("");return p;}
+    int lockMinutes(){return VaultLockTimer.validMinutes(store.prefs.getInt("vault_lock_minutes",VaultLockTimer.DEFAULT_MINUTES));}
+    boolean deadlinePassed(){return lockTimer.expired(SystemClock.elapsedRealtime());}
+    void scheduleAutoLock(){
+        main.removeCallbacks(autoLock);
+        long left=lockTimer.remaining(SystemClock.elapsedRealtime());
+        if(left>=0)main.postDelayed(autoLock,left);
+    }
+    void resetAutoLock(boolean away){
+        if(store==null||!store.ready()||lockPending)return;
+        lockTimer.reset(SystemClock.elapsedRealtime(),lockMinutes(),away);scheduleAutoLock();
+    }
+    void checkAutoLock(){
+        if(store==null||!store.ready()||lockPending)return;
+        if(!deadlinePassed()){scheduleAutoLock();return;}
+        // A user-initiated recording is active use; allow it to finish.
+        if(recorder!=null&&!background){resetAutoLock(false);return;}
+        lockVault();
+    }
+    void noteInteraction(){
+        if(store==null||background||lockPending||!store.ready())return;
+        if(deadlinePassed()&&recorder==null){lockVault();return;}
+        resetAutoLock(false);
+    }
+    @Override public void onUserInteraction(){super.onUserInteraction();noteInteraction();}
+    void clearMemory(){memoryQuestion="";memoryAnswer="";memoryHits=new ArrayList<>();memorySourcePage=0;}
     void lockVault(){
         if(store==null)return;
-        // Let a recording finish its durable commit before discarding the key.
-        if(busy||vaultBusy){lockPending=true;main.postDelayed(()->{if(lockPending)lockVault();},300);return;}
-        lockPending=false;TranscriptionQueue.stopAfterCurrent();
+        main.removeCallbacks(autoLock);main.removeCallbacks(lockRetry);lockTimer.clear();
+        if(recorder!=null)stopRecording();
         if(activeDialog!=null){activeDialog.dismiss();activeDialog=null;}
         if(autosave!=null)main.removeCallbacks(autosave);
         if(player!=null){player.release();player=null;}
         if(biometricCancel!=null){biometricCancel.cancel();biometricCancel=null;}
         if(editDirty&&editor!=null&&editDate!=null&&store.ready()){
-            try{store.saveConflictDraft(editDate,editor.getText().toString());toast("Unsaved changes saved as an encrypted recovery draft");}
-            catch(Exception e){toast("Could not save unsaved changes; keep Solus open and copy them");if(!background)return;}
+            try{store.saveConflictDraft(editDate,editor.getText().toString());editDirty=false;toast("Unsaved changes saved as an encrypted recovery draft");}
+            catch(Exception e){toast("Could not save unsaved changes; keep Solus open and copy them");if(!background&&!isFinishing()&&!isDestroyed()){lockPending=false;resetAutoLock(false);return;}}
         }
-        store.lock();memoryAnswer="";memoryHits=new ArrayList<>();memoryQuestion="";editBase=null;editTree=null;editDirty=false;captureStatus="";
-        if(!isFinishing())showGate();
+        hideKeyboard();clearMemory();TranscriptionQueue.stopAfterCurrent();
+        // Finish an in-flight durable capture or vault operation, but hide private UI immediately.
+        if(busy||vaultBusy){
+            boolean first=!lockPending;lockPending=true;
+            if(first&&!isFinishing()&&!isDestroyed())showGate();
+            main.postDelayed(lockRetry,300);return;
+        }
+        lockPending=false;
+        store.lock();editBase=null;editTree=null;editDirty=false;captureStatus="";
+        if(!isFinishing()&&!isDestroyed())showGate();
     }
+    void gateDetail(String message){TextView t=text(message,14,MUTED);t.setGravity(Gravity.CENTER);add(body,t);gap(body,12);}
     void showGate(){
-        base("unlock","Solus vault",false);
-        if(vaultBusy||lockPending){detail("Securing your vault…");return;}
-        if(!store.folderReady()){detail("Choose a local folder for your encrypted memories.");add(body,accentButton("Choose notes folder",this::chooseFolder));return;}
+        base("unlock","Solus vault",false);body.setGravity(Gravity.CENTER);
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_solus);logo.setContentDescription("Solus");
+        LinearLayout.LayoutParams logoSize=new LinearLayout.LayoutParams(dp(72),dp(72));logoSize.gravity=Gravity.CENTER;body.addView(logo,logoSize);gap(body,12);
+        TextView name=title("Solus",30);name.setGravity(Gravity.CENTER);name.setTextColor(ACCENT);add(body,name);gap(body,20);
+        if(vaultBusy||lockPending){gateDetail("Securing your vault…");return;}
+        if(!store.folderReady()){gateDetail("Choose a local folder for your encrypted memories.");add(body,accentButton("Choose notes folder",this::chooseFolder));return;}
         try{
             byte[] meta=store.envelope();boolean create=meta==null;
             if(VaultSession.authenticated(store.activeTree())&&!store.ready()){
-                detail("Unencrypted Solus files need migration. Back up your notes and pause desktop sync first. Each original will be removed only after its encrypted copy has been verified.");
+                gateDetail("Unencrypted Solus files need migration. Back up your notes and pause desktop sync first. Each original will be removed only after its encrypted copy has been verified.");
                 add(body,accentButton("Encrypt existing files",()->finishVault(true)));
                 gap(body,10);add(body,button("Lock vault",this::lockVault));return;
             }
-            detail(create?"Create a password of at least 12 characters. Save it somewhere safe: there is no password reset. Back up existing notes before migration.":"Enter the password for this notes folder.");
+            gateDetail(create?"Create a password of at least 12 characters. Save it somewhere safe: there is no password reset. Back up existing notes before migration.":"Unlock your vault");
             EditText pass=passwordInput("Vault password");add(body,pass);gap(body,8);
             EditText confirm=create?passwordInput("Confirm password"):null;
             if(create){add(body,confirm);gap(body,8);}
@@ -136,21 +182,21 @@ public class MainActivity extends Activity {
                 char[] p=takePassword(pass);
                 if(create){char[] q=takePassword(confirm);boolean match=Arrays.equals(p,q);Arrays.fill(q,'\0');if(!match){Arrays.fill(p,'\0');toast("Passwords do not match");return;}}
                 hideKeyboard();vaultBusy=true;showGate();
-                io.execute(()->{Exception failure=null;try{store.signIn(p,create);if(!store.hasLegacy())store.finishUnlock(false);}catch(Exception e){failure=e;store.lock();}finally{Arrays.fill(p,'\0');}
-                    final Exception f=failure;main.post(()->{vaultBusy=false;if(f!=null)fail(f);afterUnlock();});});
+                io.execute(()->{Exception failure=null;try{if(disposed)throw new IOException("Unlock cancelled");store.signIn(p,create);if(disposed)throw new IOException("Unlock cancelled");if(!store.hasLegacy())store.finishUnlock(false);}catch(Exception e){failure=e;store.lock();}finally{Arrays.fill(p,'\0');}
+                    final Exception f=failure;final long completed=VaultSession.epoch();main.post(()->{vaultBusy=false;if(completed!=VaultSession.epoch()&&disposed)return;if(f!=null&&!disposed)fail(f);afterUnlock();});});
             }));
             if(!create&&VaultBiometric.enabled(this,meta)){gap(body,12);add(body,button("Unlock with fingerprint",()->biometricUnlock(meta)));}
             gap(body,12);add(body,button("Choose a different folder",this::chooseFolder));
-        }catch(Exception e){detail(e.getMessage()==null?"Vault unavailable":e.getMessage());add(body,button("Choose a different folder",this::chooseFolder));}
+        }catch(Exception e){gateDetail(e.getMessage()==null?"Vault unavailable":e.getMessage());add(body,button("Choose a different folder",this::chooseFolder));}
     }
     void afterUnlock(){
-        if(background||lockPending){lockVault();return;}
-        if(store.ready()){TranscriptionQueue.wake(this);showCapture();}else showGate();
+        if(background||lockPending||isDestroyed()||isFinishing()){lockVault();return;}
+        if(store.ready()){resetAutoLock(false);TranscriptionQueue.wake(this);showCapture();}else showGate();
     }
     void finishVault(boolean migrate){
         vaultBusy=true;showGate();
-        io.execute(()->{Exception failure=null;try{store.finishUnlock(migrate);}catch(Exception e){failure=e;}final Exception f=failure;
-            main.post(()->{vaultBusy=false;if(f!=null)fail(f);afterUnlock();});});
+        io.execute(()->{Exception failure=null;try{if(disposed)throw new IOException("Unlock cancelled");store.finishUnlock(migrate);}catch(Exception e){failure=e;}final Exception f=failure;final long completed=VaultSession.epoch();
+            main.post(()->{vaultBusy=false;if(completed!=VaultSession.epoch()&&disposed)return;if(f!=null&&!disposed)fail(f);afterUnlock();});});
     }
     void biometricUnlock(byte[] m){
         final String tree=store.activeTree();final long epoch=VaultSession.epoch();
@@ -177,11 +223,11 @@ public class MainActivity extends Activity {
             if(!match||n.length<12){Arrays.fill(a,'\0');Arrays.fill(n,'\0');toast("Use matching passwords of at least 12 characters");return;}
             dialog.dismiss();vaultBusy=true;base("unlock","Solus vault",false);detail("Updating password…");io.execute(()->{Exception failure=null;boolean removed=false;try{byte[] prior=VaultSession.meta(store.activeTree());removed=store.changePassword(a,n);try{VaultBiometric.disable(this,prior);}catch(Exception ignored){}}
                 catch(Exception e){failure=e;}finally{Arrays.fill(a,'\0');Arrays.fill(n,'\0');}
-                final Exception f=failure;final boolean clean=removed;main.post(()->{vaultBusy=false;if(f!=null)fail(f);else toast(clean?"Password changed":"Password changed, but the old vault header could not be deleted. Remove the obsolete header and copies manually.");if(background||lockPending)lockVault();else showSettings();});});
+                final Exception f=failure;final boolean clean=removed;main.post(()->{vaultBusy=false;if(f!=null)fail(f);else toast(clean?"Password changed":"Password changed, but the old vault header could not be deleted. Remove the obsolete header and copies manually.");if(background||lockPending||isDestroyed()||isFinishing())lockVault();else {resetAutoLock(false);showSettings();}});});
         }));showDialog(dialog);
     }
     void showCapture(){
-        if(!store.ready()){showGate();return;}
+        if(!ensureFolder())return;
         base("capture","Solus",true);body.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView d=title(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),23);d.setGravity(Gravity.CENTER);dateLabel=d;add(body,d);
         clock=text(ZonedDateTime.now().format(DateTimeFormatter.ofPattern("h:mm a")),16,MUTED);clock.setGravity(Gravity.CENTER);add(body,clock);
@@ -197,7 +243,11 @@ public class MainActivity extends Activity {
         if(!store.ready()){gap(body,20);add(body,accentButton("Choose notes folder",this::chooseFolder));detail("Your notes and voice recordings will be saved as ordinary files in that folder.");}
         else if(!modelFiles[1].isFile()){gap(body,20);detail("Voice recordings are saved now. Import the speech model in Settings to transcribe them offline.");}
     }
-    private boolean ensureFolder(){if(store.ready())return true;showGate();return false;}
+    private boolean ensureFolder(){
+        if(lockPending){showGate();return false;}
+        if(store.ready()&&deadlinePassed()&&recorder==null){lockVault();return false;}
+        if(store.ready())return true;showGate();return false;
+    }
     void writeDialog(){
         if(busy){toast("Finishing the previous capture");return;}if(!ensureFolder())return;
         final ZonedDateTime z=ZonedDateTime.now();EditText e=input("What do you want to remember?","",true);e.setMinLines(5);
@@ -221,7 +271,7 @@ public class MainActivity extends Activity {
     void stopRecording(){
         if(recorder==null)return;
         final WavRecorder r=recorder;final ZonedDateTime t=recordTime;final File f=recording;recorder=null;busy=true;captureStatus="Saving recording…";recordUi(false);
-        io.execute(()->{try{r.stop();saveRecording(f,t);}catch(Exception e){captureStatus="Recording retained for recovery";main.post(()->fail(e));}finally{busy=false;main.post(()->{if("capture".equals(screen)&&status!=null)status.setText(captureStatus);});}});
+        io.execute(()->{try{r.stop();saveRecording(f,t);}catch(Exception e){captureStatus="Recording retained for recovery";main.post(()->fail(e));}finally{busy=false;main.post(()->{if("capture".equals(screen)&&status!=null)status.setText(captureStatus);if(!background&&!lockPending&&store.ready())resetAutoLock(false);});}});
     }
     String captureKey(ZonedDateTime t){return Long.toString(t.toInstant().toEpochMilli());}
     void saveRecording(File file,ZonedDateTime z)throws Exception{
@@ -424,17 +474,30 @@ public class MainActivity extends Activity {
                 for(LocalDate d:result.sources)hits.add(new MemoryIndex.Hit(d,MemoryCatalog.text(catalog.dates.get(d),"",false)));
             }catch(Exception e){answer="Couldn't generate summary: "+e.getMessage();}
             final String finalAnswer=answer;final List<MemoryIndex.Hit> finalHits=hits;
-            main.post(()->{memoryWorking=false;if(!store.ready()||epoch!=VaultSession.epoch())return;memoryAnswer=finalAnswer;memoryHits=finalHits;if("memory".equals(screen))showMemory();});
+            main.post(()->{memoryWorking=false;if(disposed||lockPending||!store.ready()||epoch!=VaultSession.epoch())return;memoryAnswer=finalAnswer;memoryHits=finalHits;if("memory".equals(screen))showMemory();});
         });
     }
     void showMemory(){
+        if(!ensureFolder())return;
         base("memory","Memory",true);detail("Ask about your own notes. Solus only uses dated personal records and always shows the sources.");
         EditText question=input("Ask about your memories…",memoryQuestion,true);question.setMinLines(2);add(body,question);gap(body,10);
         add(body,accentButton(memoryWorking?"Thinking…":"Ask Solus",()->ask(question.getText().toString().trim())));
         gap(body,12);add(body,button("Daily summary · today",()->summarize(LocalDate.now(),false)));gap(body,7);
         add(body,button("Weekly summary · last week",()->summarize(SummaryEngine.previousWeekStart(LocalDate.now()),true)));gap(body,7);
         add(body,button("Browse memory index",this::showIndex));gap(body,8);
-        gap(body,15);for(String example:new String[]{"What happened yesterday?","What have I been interested in recently?","What book ideas have I come up with?","What decisions have I made recently?"}){add(body,button(example,()->{question.setText(example);ask(example);}));gap(body,7);}
+        gap(body,15);LinearLayout shortcutHeader=row();shortcutHeader.addView(title("Shortcuts",17),new LinearLayout.LayoutParams(0,-2,1));
+        String[] configured;boolean failed=false;
+        try{configured=store.readShortcuts();}catch(Exception e){configured=MemoryShortcuts.defaults();failed=true;}
+        final String[] prompts=configured;final boolean readFailed=failed;
+        TextView editShortcuts=button("Edit shortcuts",()->{
+            if(memoryWorking||!ensureFolder())return;
+            editMemoryShortcuts(prompts,readFailed,question.getText().toString());
+        });editShortcuts.setTextSize(13);editShortcuts.setEnabled(!memoryWorking);shortcutHeader.addView(editShortcuts);add(body,shortcutHeader);gap(body,8);
+        if(readFailed)detail("Saved shortcuts could not be read. Showing defaults; edit and save to replace them.");
+        for(String prompt:prompts){
+            TextView shortcut=button(prompt,()->ask(prompt));shortcut.setMaxLines(3);shortcut.setEllipsize(TextUtils.TruncateAt.END);
+            shortcut.setContentDescription(prompt);shortcut.setEnabled(!memoryWorking);add(body,shortcut);gap(body,7);
+        }
         if(!modelFiles[0].exists()){gap(body,10);detail("No language model imported. Date and keyword retrieval works without AI; import Qwen3 in Settings for summaries.");}
         if(!memoryAnswer.isEmpty()){section("Answer");TextView result=text(memoryAnswer,16,FG);result.setTextIsSelectable(true);add(body,result);}
         if(!memoryHits.isEmpty()){
@@ -449,6 +512,38 @@ public class MainActivity extends Activity {
             if(memorySourcePage>0)add(body,button("Previous 20 sources",()->{memorySourcePage--;showMemory();}));
             if(to<memoryHits.size())add(body,button("Next 20 sources",()->{memorySourcePage++;showMemory();}));
         }
+    }
+    void editMemoryShortcuts(String[] prompts,boolean readFailed,String draft){
+        if(!ensureFolder()||memoryWorking)return;
+        final String tree=store.activeTree();final long epoch=VaultSession.epoch();
+        LinearLayout form=col();pad(form,18);
+        if(readFailed){add(form,text("The saved shortcuts could not be read. Saving will replace them.",14,MUTED));gap(form,10);}
+        EditText[] fields=new EditText[MemoryShortcuts.COUNT];
+        for(int i=0;i<fields.length;i++){
+            add(form,title("Shortcut "+(i+1),15));gap(form,5);
+            EditText e=input("Question to ask Solus",prompts[i],true);e.setMinLines(2);e.setMaxLines(4);
+            e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MemoryShortcuts.MAX_CHARS)});
+            fields[i]=e;add(form,e);gap(form,12);
+        }
+        ScrollView container=new ScrollView(this);container.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Edit shortcuts").setView(container)
+            .setNegativeButton("Cancel",null).setNeutralButton("Restore defaults",null).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(v->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(b->{
+                String[] defaults=MemoryShortcuts.defaults();
+                for(int i=0;i<fields.length;i++){fields[i].setError(null);fields[i].setText(defaults[i]);}
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+                String[] edited=new String[fields.length];
+                for(int i=0;i<fields.length;i++){
+                    edited[i]=fields[i].getText().toString().trim();
+                    if(edited[i].isEmpty()){fields[i].setError("Enter a question");fields[i].requestFocus();return;}
+                }
+                try{
+                    store.saveShortcuts(tree,epoch,edited);dialog.dismiss();memoryQuestion=draft;showMemory();toast("Shortcuts saved");
+                }catch(Exception ex){fail(ex);}
+            });
+        });showDialog(dialog);
     }
     void ask(String q){
         if(q.isEmpty()){toast("Enter a question");return;}
@@ -468,7 +563,7 @@ public class MainActivity extends Activity {
                     for(int i=0;i<limit;i++){
                         if(epoch!=VaultSession.epoch()||!store.ready())break;
                         final int batch=i+1;
-                        main.post(()->{if(epoch==VaultSession.epoch()&&"memory".equals(screen)){memoryAnswer="Reviewing matching entries — batch "+batch+" of "+limit+"…";showMemory();}});
+                        main.post(()->{if(!disposed&&!lockPending&&epoch==VaultSession.epoch()&&"memory".equals(screen)){memoryAnswer="Reviewing matching entries — batch "+batch+" of "+limit+"…";showMemory();}});
                         List<MemoryIndex.Hit> group=batches.get(i);
                         String part;
                         try{part=NativeAI.ask(modelFiles[0].getAbsolutePath(),MemoryIndex.topicPrompt(q,group,now)).trim();}
@@ -487,7 +582,7 @@ public class MainActivity extends Activity {
                 }
             }catch(Exception e){answer="Couldn't complete the request: "+e.getMessage()+"\nThe source notes are still your most reliable record.";}
             List<MemoryIndex.Hit> finalHits=hits;String finalAnswer=answer;
-            main.post(()->{if(!store.ready()||epoch!=VaultSession.epoch()){memoryWorking=false;return;}memoryAnswer=finalAnswer;memoryHits=finalHits;memoryWorking=false;if("memory".equals(screen))showMemory();});
+            main.post(()->{if(disposed||lockPending||!store.ready()||epoch!=VaultSession.epoch()){memoryWorking=false;return;}memoryAnswer=finalAnswer;memoryHits=finalHits;memoryWorking=false;if("memory".equals(screen))showMemory();});
         });
     }
 
@@ -611,8 +706,18 @@ public class MainActivity extends Activity {
         }));showDialog(dialog);
     }
 
+    void chooseLockDelay(){
+        if(!ensureFolder())return;
+        int[] options=VaultLockTimer.OPTIONS;
+        String[] labels=new String[options.length];for(int i=0;i<options.length;i++)labels[i]=VaultLockTimer.label(options[i]);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Require unlock after").setItems(labels,(d,i)->{
+            if(!ensureFolder())return;
+            if(!store.prefs.edit().putInt("vault_lock_minutes",options[i]).commit()){toast("Could not save lock setting");return;}
+            resetAutoLock(false);showSettings();
+        }).setNegativeButton("Cancel",null).create();showDialog(dialog);
+    }
     void showSettings(){
-        if(!store.ready()){showGate();return;}
+        if(!ensureFolder())return;
         base("settings","Settings",false);
         add(body,accentButton("Manage reminders",this::showReminders));
         section("Storage");detail(store.ready()?"Folder access granted: "+Uri.decode(store.prefs.getString("tree","")):"Choose a local folder using Android's file picker.");
@@ -623,6 +728,8 @@ public class MainActivity extends Activity {
         File recoveryDir=new File(getFilesDir(),"recovery");File[] drafts=recoveryDir.listFiles((d,n)->n.matches("\\d{4}-\\d{2}-\\d{2}(\\.conflict-\\d+)?\\.md(\\.solus)?"));
         if(drafts!=null)for(File draft:drafts){gap(body,6);add(body,button("Recover draft "+draft.getName(),()->new AlertDialog.Builder(this).setTitle("Restore draft?").setMessage("This will replace the dated note in the current folder with the recovery copy. Make a copy of the existing note first if needed.").setNegativeButton("Cancel",null).setPositiveButton("Restore",(a,b)->{try{store.saveDate(LocalDate.parse(draft.getName().substring(0,10)),store.readDraft(draft));draft.delete();toast("Draft restored");showSettings();}catch(Exception e){fail(e);}}).show()));}
         section("Vault security");
+        add(body,button("Auto-lock · "+VaultLockTimer.label(lockMinutes()),this::chooseLockDelay));gap(body,6);
+        detail("Require unlock after inactivity or time away. Immediate mode locks on leaving the app. Manual lock and closing the app always clear the current answer.");
         add(body,button("Lock Solus",()->{if(flushEdit())lockVault();}));gap(body,8);
         add(body,button("Change vault password",this::changePassword));gap(body,8);
         try{byte[] m=VaultSession.meta(store.activeTree());if(VaultBiometric.supported(this)){
@@ -746,10 +853,10 @@ public class MainActivity extends Activity {
         File dir=new File(getFilesDir(),"pending");File[] files=dir.listFiles((d,n)->n.endsWith(".wav"));if(files==null||files.length==0){toast("No pending recordings");return;}busy=true;
         io.execute(()->{for(File f:files)try{String key=f.getName().replace(".wav","");ZonedDateTime t=Instant.ofEpochMilli(Long.parseLong(key)).atZone(ZoneId.systemDefault());File tf=new File(f.getPath()+".time");if(tf.exists()){try(InputStream in=new FileInputStream(tf)){ByteArrayOutputStream out=new ByteArrayOutputStream();copy(in,out);t=ZonedDateTime.parse(out.toString("UTF-8"));}catch(Exception ignored){}}saveRecording(f,t);}catch(Exception e){main.post(()->fail(e));}busy=false;main.post(()->{toast("Recovery checked");if("settings".equals(screen))showSettings();});});
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);pickerOpen=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);pickerOpen=false;if(store.ready()&&deadlinePassed())lockVault();if(result!=RESULT_OK||data==null||data.getData()==null)return;
         if(!"content".equals(data.getData().getScheme())){toast("Select a file using Android’s document picker");return;}
-        if(request==FOLDER){try{store.setTree(data.getData(),data.getFlags());store.lock();showGate();}catch(Exception e){fail(e);}}
-        else if(request==LLM_MODEL||request==STT_MODEL)confirmModel(data.getData(),request==LLM_MODEL?0:1);
+        if(request==FOLDER){try{store.setTree(data.getData(),data.getFlags());lockVault();}catch(Exception e){fail(e);}}
+        else if(request==LLM_MODEL||request==STT_MODEL){if(ensureFolder())confirmModel(data.getData(),request==LLM_MODEL?0:1);else toast("Unlock and select the model again");}
     }
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] grant){super.onRequestPermissionsResult(req,p,grant);
         if(req==MIC){if(grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED)startRecording();else toast("Microphone permission required");}
@@ -763,16 +870,33 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();background=false;HomeMonitor.foregroundVisible=true;if(store==null)return;
-        if(lockPending||(!store.ready()&&!vaultBusy&&!"unlock".equals(screen))){showGate();}
+        if(lockPending||store.ready()&&deadlinePassed()){lockVault();}
+        else if(!store.ready()&&!vaultBusy&&!"unlock".equals(screen)){showGate();}
+        else if(store.ready())resetAutoLock(false);
         Reminders.schedule(this,false);
         if(HomeMonitor.shouldRun(this)&&HomeMonitor.configured(this)&&!HomeMonitor.running&&Reminders.notifications(this)&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED){
             try{startForegroundService(new Intent(this,HomeMonitor.class));}catch(Exception ignored){}
         }
-        if("reminders".equals(screen)&&recorder==null)showReminders();
+        if(!lockPending&&store.ready()&&"reminders".equals(screen)&&recorder==null)showReminders();
     }
     @Override protected void onPause(){super.onPause();HomeMonitor.foregroundVisible=false;flushEdit();if(recorder!=null){stopRecording();}if(player!=null){player.release();player=null;}}
-    @Override protected void onStop(){super.onStop();background=true;if(!pickerOpen){if(biometricCancel!=null){biometricCancel.cancel();biometricCancel=null;}lockVault();}}
-    @Override protected void onDestroy(){super.onDestroy();main.removeCallbacks(tick);flushEdit();if(player!=null){player.release();player=null;}io.shutdown();analysisIO.shutdown();}
+    @Override protected void onStop(){
+        super.onStop();background=true;
+        if(biometricCancel!=null){biometricCancel.cancel();biometricCancel=null;}
+        if(isFinishing()||lockPending||deadlinePassed()||vaultBusy){lockVault();return;}
+        if(store.ready()){
+            if(pickerOpen&&lockMinutes()==0){lockTimer.clear();main.removeCallbacks(autoLock);return;}
+            resetAutoLock(true);
+            if(deadlinePassed())lockVault();
+        }else if(!pickerOpen)lockVault();
+    }
+    @Override protected void onDestroy(){
+        disposed=true;super.onDestroy();main.removeCallbacks(tick);main.removeCallbacks(autoLock);flushEdit();
+        // Activity destruction is not an unlocked session restore; never preserve answers in saved state.
+        background=true;lockVault();
+        if(lockPending){store.lock();lockPending=false;main.removeCallbacks(lockRetry);}
+        io.shutdown();analysisIO.shutdown();
+    }
     void backPage(){
         if("unlock".equals(screen)){finish();return;}
         if(recorder!=null){stopRecording();return;}
