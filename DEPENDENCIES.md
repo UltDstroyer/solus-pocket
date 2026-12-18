@@ -10,3 +10,9 @@
 **Recommendation: Apache-2.0 for original Solus Pocket code**, subject to maintainer approval and confirming contributor rights. It is permissive, expressly grants patent rights, and can coexist with the MIT native dependencies when their notices are retained. This is a review recommendation, not a license grant. Do not remove existing third-party notices or add a project LICENSE until approved.
 
 Before public release: inventory embedded native objects and applicable notices, review licenses for any future dependencies/assets, confirm provenance of imported source, and verify F-Droid’s current inclusion requirements for the exact distribution plan. An advisory check is not a license audit or proof that a dependency is safe.
+
+## Advisory baseline (2026-12-18)
+
+An OSV lookup for the pinned commits returned 18 non-withdrawn entries for llama.cpp b7400 and 2 for whisper.cpp v1.8.2; no match was returned for ECJ 3.38.0. These are advisory matches, not a count of vulnerabilities confirmed reachable in this APK. The current CI check fails on a match or a failed lookup. Do not treat a missing match as assurance.
+
+Before public distribution or external beta, triage matches against the compiled call paths, upgrade or document a verified mitigation, rebuild from source and test model compatibility. Preserve the 0.2.3 dependency pins in this import as a reproducible baseline; this repository setup does not silently upgrade the shipped native runtime.
