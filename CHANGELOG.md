@@ -4,6 +4,12 @@
 
 See the [development roadmap](README.md#030-roadmap).
 
+## 0.2.8: persistent encrypted index and automatic fingerprint unlock
+
+- Persist versioned per-day entry metadata, compact excerpts, tokens and tags encrypted with the vault key in app-private no-backup storage. Restore unchanged days without decrypting or retokenizing the full journal; update changed days and remove deleted postings. Fall back to original notes on cache failure; add a manual Rebuild index action.
+- Remember the last successful unlock method for each vault. Automatically open the existing Android strong-biometric prompt once per locked screen cycle when fingerprint was last. Cancellation and unavailable biometrics leave password and manual fingerprint unlock available.
+- Preserve the vault file format, package ID, signer, lock timeout and shortcut behavior. No new permissions. Physical-device verification remains necessary.
+
 ## 0.2.7: focused indexed retrieval
 - Remove conversational lookup verbs and de-prioritize generic words when the question contains a specific topic. Rank entry-level posting-list matches by term rarity, tag evidence and date; never fall back to the entire archive when a topic does not match.
 - Therapy-agenda queries require an indexed therapy term or tag, with therapist, counseling and psychotherapy aliases. Prioritize explicitly recorded discussion plans. Decision queries use the decisions index and preserve topic/date restrictions. Generic creative ideas alone no longer count as book ideas.
