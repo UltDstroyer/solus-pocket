@@ -21,6 +21,12 @@ final class MemoryCatalog {
             }
             decision=DECISION.matcher(text).find();autoTags=Collections.unmodifiableSet(AutoTags.classify(text));keywords=Collections.unmodifiableSet(words(text));
         }
+        // Restored entries keep already-derived metadata; no text tokenization or tagging.
+        Record(LocalDate day,String time,String audio,String text,String id,Set<String> people,Set<String> topics,Set<String> autoTags,Set<String> keywords,boolean decision){
+            this.day=day;this.time=time;this.audio=audio;this.text=text;this.id=id;this.decision=decision;
+            this.people.addAll(people);this.topics.addAll(topics);
+            this.autoTags=Collections.unmodifiableSet(new TreeSet<>(autoTags));this.keywords=Collections.unmodifiableSet(new HashSet<>(keywords));
+        }
         String plain(){return (time.isEmpty()?"":time+"\n")+text;}
         boolean pending(){return text.isEmpty()||text.contains("[Audio not transcribed]");}
         Set<String> tagKeys(){Set<String> out=new HashSet<>(autoTags);for(String t:topics){String k=AutoTags.canonical(t);if(!k.isEmpty())out.add(k);}return out;}
