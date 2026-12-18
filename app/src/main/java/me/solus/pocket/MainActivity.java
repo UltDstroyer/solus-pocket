@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
     final Handler main=new Handler(Looper.getMainLooper()); final ExecutorService io=Executors.newSingleThreadExecutor(), analysisIO=Executors.newSingleThreadExecutor();
     String screen="capture"; WavRecorder recorder; ZonedDateTime recordTime; File recording; volatile boolean busy=false, importing=false; volatile String captureStatus="";
     LocalDate editDate; EditText editor; String editBase,editTree; boolean updatingEditor=false; Runnable autosave; boolean editDirty=false;
-    MediaPlayer player; final File[] modelFiles=new File[2]; volatile String memoryAnswer=""; List<MemoryIndex.Hit> memoryHits=new ArrayList<>(); String memoryQuestion=""; boolean memoryWorking=false;
+    MediaPlayer player; final File[] modelFiles=new File[2]; volatile String memoryAnswer=""; List<MemoryIndex.Hit> memoryHits=new ArrayList<>(); String memoryQuestion=""; boolean memoryWorking=false; int memorySourcePage=0;
     boolean vaultBusy=false,background=false,pickerOpen=false,lockPending=false;
     CancellationSignal biometricCancel;AlertDialog activeDialog;
 
@@ -207,7 +207,7 @@ public class MainActivity extends Activity {
         CheckBox decision=new CheckBox(this);decision.setText("Record as a decision");decision.setTextColor(FG);add(panel,decision);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("New memory").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String s=e.getText().toString().trim();if(s.isEmpty()){e.setError("Write something first");return;}try{String extra=(people.getText().toString().trim().isEmpty()?"":"\nPeople: "+people.getText().toString().trim())+(topics.getText().toString().trim().isEmpty()?"":"\nTopics: "+topics.getText().toString().trim());
-            store.append(z.toLocalDate(),NoteStore.header(z,"Text entry")+(decision.isChecked()?"Decision: ":"")+s+extra);dialog.dismiss();captureStatus="Saved • "+NoteStore.timestamp(z);showCapture();}catch(Exception ex){fail(ex);}}));showDialog(dialog);e.requestFocus();
+            store.append(z.toLocalDate(),NoteFormat.entryHeader(z)+(decision.isChecked()?"Decision: ":"")+s+extra);dialog.dismiss();captureStatus="Saved • "+NoteStore.timestamp(z);showCapture();}catch(Exception ex){fail(ex);}}));showDialog(dialog);e.requestFocus();
     }
     void recordUi(boolean active){if(mic==null)return;mic.setImageResource(active?R.drawable.ic_stop:R.drawable.ic_mic);mic.setBackground(bg(active?0xffe99db1:ACCENT,80));mic.setContentDescription(active?"Stop recording":"Start voice recording");if(status!=null)status.setText(active?"Recording • tap to stop":captureStatus);}
     void startRecording(){
@@ -333,6 +333,8 @@ public class MainActivity extends Activity {
                 add(card,title(r.time.isEmpty()?"Untimed note":r.time,18));gap(card,6);
                 String entry=r.text.isEmpty()?"Transcription pending":r.text;
                 TextView message=text(entry,16,FG);message.setTextIsSelectable(true);add(card,message);
+                if(!r.autoTags.isEmpty()){gap(card,6);add(card,text("Suggested tags: "+String.join(" · ",r.autoTags),13,ACCENT));}
+                if(!r.topics.isEmpty()){gap(card,4);add(card,text("Your tags: "+String.join(" · ",r.topics),13,MUTED));}
                 if(r.edit!=null){
                     gap(card,10);add(card,button(r.audio.isEmpty()?"Edit entry":"Edit transcript",()->editEntry(day,raw,r)));
                 }
@@ -352,7 +354,7 @@ public class MainActivity extends Activity {
         LinearLayout panel=col();pad(panel,16);
         EditText field=input("Entry text",record.edit.editable.startsWith(NoteFormat.PENDING)?record.edit.editable.substring(NoteFormat.PENDING.length()).trim():record.edit.editable,true);
         field.setMinLines(5);field.setMaxLines(14);add(panel,field);
-        add(panel,text("The timestamp and original recording are retained.",13,MUTED));
+        add(panel,text("The timestamp and original recording are retained. Add a Tags: line with comma-separated labels (e.g. book-idea, worldbuilding).",13,MUTED));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(record.audio.isEmpty()?"Edit entry":"Correct transcript")
             .setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
         dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
@@ -375,28 +377,37 @@ public class MainActivity extends Activity {
     }
     void renderIndex(MemoryCatalog catalog){
         base("index","Memory index",false);
-        detail("Dates and keywords are indexed automatically. Add @person, #topic, People: or Topics: to label memories. The index also finds literal mentions of your labeled names and topics in other entries.");
+        detail("Dates, keywords and suggested topics are indexed automatically. Add @person, #topic, People: or Topics: to label memories. Suggested tags are computed from text, not written into your journal.");
         section("People");if(catalog.people.isEmpty())detail("No explicit people tags yet.");
         for(Map.Entry<String,List<MemoryCatalog.Record>> e:catalog.people.entrySet())
             add(body,button(e.getKey()+" · "+e.getValue().size(),()->showIndexRecords(e.getKey(),e.getValue())));
         section("Topics");if(catalog.topics.isEmpty())detail("No explicit topics yet.");
         for(Map.Entry<String,List<MemoryCatalog.Record>> e:catalog.topics.entrySet())
             add(body,button(e.getKey()+" · "+e.getValue().size(),()->showIndexRecords(e.getKey(),e.getValue())));
+        section("Suggested topics");if(catalog.automatic.isEmpty())detail("No automatically detected topics yet.");
+        for(Map.Entry<String,List<MemoryCatalog.Record>> e:catalog.automatic.entrySet())
+            add(body,button(e.getKey()+" · "+e.getValue().size(),()->showIndexRecords(e.getKey(),e.getValue())));
         section("Possible decisions");if(catalog.decisions.isEmpty())detail("No entries marked as decisions or using decision language.");
         else add(body,button("Review "+catalog.decisions.size()+" entries",()->showIndexRecords("Possible decisions",catalog.decisions)));
     }
-    void showIndexRecords(String heading,List<MemoryCatalog.Record> matches){
+    void showIndexRecords(String heading,List<MemoryCatalog.Record> matches){showIndexRecords(heading,matches,0);}
+    void showIndexRecords(String heading,List<MemoryCatalog.Record> matches,int page){
+        if(!store.ready()){showGate();return;}
         base("index-results",heading,false);ArrayList<MemoryCatalog.Record> sorted=new ArrayList<>(matches);
         sorted.sort(Comparator.comparing((MemoryCatalog.Record r)->r.day).thenComparing(r->r.time).reversed());
-        for(MemoryCatalog.Record r:sorted){
+        int from=Math.min(sorted.size(),page*20),to=Math.min(sorted.size(),from+20);
+        detail(sorted.size()+" matching entries · "+(from+1)+"–"+to);
+        for(MemoryCatalog.Record r:sorted.subList(from,to)){
             add(body,button(r.day+" "+r.time,()->showTimeline(r.day)));gap(body,4);
             TextView excerpt=text(r.text,15,FG);excerpt.setTextIsSelectable(true);add(body,excerpt);gap(body,12);
         }
+        if(page>0)add(body,button("Previous 20",()->showIndexRecords(heading,matches,page-1)));
+        if(to<sorted.size())add(body,button("Next 20",()->showIndexRecords(heading,matches,page+1)));
         add(body,button("Back to index",this::showIndex));
     }
     void summarize(LocalDate day,boolean week){
         if(!ensureFolder()||memoryWorking||importing||!flushEdit())return;
-        memoryWorking=true;memoryQuestion="";memoryAnswer="Preparing "+(week?"weekly":"daily")+" summary…";memoryHits=new ArrayList<>();showMemory();
+        memorySourcePage=0;memoryWorking=true;memoryQuestion="";memoryAnswer="Preparing "+(week?"weekly":"daily")+" summary…";memoryHits=new ArrayList<>();showMemory();
         final String tree=store.prefs.getString("tree","");final long epoch=VaultSession.epoch();
         analysisIO.execute(()->{
             String answer;List<MemoryIndex.Hit> hits=new ArrayList<>();
@@ -423,29 +434,56 @@ public class MainActivity extends Activity {
         gap(body,12);add(body,button("Daily summary · today",()->summarize(LocalDate.now(),false)));gap(body,7);
         add(body,button("Weekly summary · last week",()->summarize(SummaryEngine.previousWeekStart(LocalDate.now()),true)));gap(body,7);
         add(body,button("Browse memory index",this::showIndex));gap(body,8);
-        gap(body,15);for(String example:new String[]{"What happened yesterday?","Who was I last week?","What decisions have I made recently?"}){add(body,button(example,()->{question.setText(example);ask(example);}));gap(body,7);}
+        gap(body,15);for(String example:new String[]{"What happened yesterday?","Who was I last week?","What book ideas have I come up with?","What decisions have I made recently?"}){add(body,button(example,()->{question.setText(example);ask(example);}));gap(body,7);}
         if(!modelFiles[0].exists()){gap(body,10);detail("No language model imported. Date and keyword retrieval works without AI; import Qwen3 in Settings for summaries.");}
         if(!memoryAnswer.isEmpty()){section("Answer");TextView result=text(memoryAnswer,16,FG);result.setTextIsSelectable(true);add(body,result);}
         if(!memoryHits.isEmpty()){
             section("Source notes");
-            for(MemoryIndex.Hit h:memoryHits){
-                add(body,button(h.day.toString()+"  ›",()->showTimeline(h.day)));gap(body,7);
+            int pages=(memoryHits.size()+19)/20;memorySourcePage=Math.max(0,Math.min(memorySourcePage,pages-1));
+            int from=memorySourcePage*20,to=Math.min(memoryHits.size(),from+20);
+            detail(memoryHits.size()+" source candidates · "+(from+1)+"–"+to);
+            for(MemoryIndex.Hit h:memoryHits.subList(from,to)){
+                add(body,button(h.label()+"  ›",()->showTimeline(h.day)));gap(body,7);
                 TextView excerpt=text(h.text,13,MUTED);excerpt.setMaxLines(5);add(body,excerpt);gap(body,12);
             }
+            if(memorySourcePage>0)add(body,button("Previous 20 sources",()->{memorySourcePage--;showMemory();}));
+            if(to<memoryHits.size())add(body,button("Next 20 sources",()->{memorySourcePage++;showMemory();}));
         }
     }
     void ask(String q){
         if(q.isEmpty()){toast("Enter a question");return;}
-        if(!ensureFolder()||memoryWorking||busy||importing)return;hideKeyboard();memoryQuestion=q;memoryWorking=true;memoryAnswer="Looking up your notes…";memoryHits=new ArrayList<>();showMemory();
+        if(!ensureFolder()||memoryWorking||busy||importing)return;hideKeyboard();memorySourcePage=0;memoryQuestion=q;memoryWorking=true;memoryAnswer="Looking up your notes…";memoryHits=new ArrayList<>();showMemory();
         final long epoch=VaultSession.epoch();analysisIO.execute(()->{
             String answer;List<MemoryIndex.Hit> hits=new ArrayList<>();
             try{
-                ZonedDateTime now=ZonedDateTime.now();hits=MemoryIndex.query(store,q,now.toLocalDate());
-                if(hits.isEmpty())answer="I couldn't find any matching personal notes. I don't have enough recorded information to answer.";
+                ZonedDateTime now=ZonedDateTime.now();MemoryIndex.SearchResult search=MemoryIndex.search(store.catalog(),q,now.toLocalDate());hits=search.hits;
+                if(hits.isEmpty())answer="I couldn't find any matching personal notes. Try a different term or add a tag to a note.";
                 else if(!NativeAI.LLM||!modelFiles[0].exists()){
-                    StringBuilder b=new StringBuilder("Matching notes (no AI model loaded).\n");for(MemoryIndex.Hit hit:hits)b.append("\n").append(hit.day).append("\n").append(hit.text).append("\n");answer=b.toString();
+                    answer=search.total+" matching "+(search.topic?"entry candidates":"sources")+". No AI model is loaded; browse the matching sources below.";
+                }else if(search.topic){
+                    List<List<MemoryIndex.Hit>> batches=MemoryIndex.batches(hits,4400);
+                    // Bound work per request; all candidates remain browsable even when inference is capped.
+                    int reviewed=0,processed=0;boolean clipped=false,failed=false;
+                    int limit=Math.min(16,batches.size());LinkedHashSet<String> results=new LinkedHashSet<>();
+                    for(int i=0;i<limit;i++){
+                        if(epoch!=VaultSession.epoch()||!store.ready())break;
+                        final int batch=i+1;
+                        main.post(()->{if(epoch==VaultSession.epoch()&&"memory".equals(screen)){memoryAnswer="Reviewing matching entries — batch "+batch+" of "+limit+"…";showMemory();}});
+                        List<MemoryIndex.Hit> group=batches.get(i);
+                        String part;
+                        try{part=NativeAI.ask(modelFiles[0].getAbsolutePath(),MemoryIndex.topicPrompt(q,group,now)).trim();}
+                        catch(Exception e){failed=true;break;}
+                        if(part.isEmpty()||part.startsWith("Error:")||part.startsWith("[Error")){failed=true;break;}
+                        for(MemoryIndex.Hit h:group)clipped|=h.clipped;
+                        if(!part.equalsIgnoreCase("No relevant items in this batch."))results.add(part);
+                        reviewed+=group.size();processed++;
+                    }
+                    String coverage="AI reviewed "+reviewed+" of "+search.total+" matched entries ("+processed+" of "+batches.size()+" batches). Topic matching is approximate.";
+                    if(reviewed<search.total||failed||clipped)coverage+=" Coverage is incomplete: some entries were not reviewed in full. All matching source candidates remain below.";
+                    answer=coverage+"\n\n"+(results.isEmpty()?"No relevant items were returned by the model.":String.join("\n\n",results));
                 }else{
                     String prompt=MemoryIndex.prompt(q,hits,now);answer=NativeAI.ask(modelFiles[0].getAbsolutePath(),prompt).trim();if(answer.isEmpty())answer="The model did not produce an answer. Please review the source notes.";
+                    if(search.total>hits.size())answer+="\n\nReviewed "+hits.size()+" of "+search.total+" matching sources.";
                 }
             }catch(Exception e){answer="Couldn't complete the request: "+e.getMessage()+"\nThe source notes are still your most reliable record.";}
             List<MemoryIndex.Hit> finalHits=hits;String finalAnswer=answer;
