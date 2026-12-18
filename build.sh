@@ -56,6 +56,6 @@ if [[ "$UNSIGNED" == 1 ]]; then
 fi
 "$BUILD_TOOLS/apksigner" sign --ks "$SIGNING_KEYSTORE" --ks-pass env:SIGNING_STORE_PASSWORD \
   --key-pass env:SIGNING_KEY_PASSWORD --ks-key-alias "$SIGNING_ALIAS" \
-  --out "$OUT/Solus-Pocket-0.2.3.apk" "$OUT/aligned.apk"
-"$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT/Solus-Pocket-0.2.3.apk"
-sha256sum "$OUT/Solus-Pocket-0.2.3.apk"
+  --out "$OUT/Solus-Pocket-0.2.4.apk" "$OUT/aligned.apk"
+"$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT/Solus-Pocket-0.2.4.apk"
+sha256sum "$OUT/Solus-Pocket-0.2.4.apk"
