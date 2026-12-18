@@ -2,7 +2,7 @@
 
 Solus Pocket is an offline-first Android memory assistant. It captures typed notes and voice memos, organizes them by date, and searches local notes without a model. Optional models run on-device for transcription, answers with source dates and on-demand summaries. There are no ads, accounts or telemetry. The Android app does not request Internet access.
 
-**Status:** 0.2.6 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+**Status:** 0.2.7 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
 
 ## Unlock and session timeout
 
@@ -19,6 +19,12 @@ In Settings → Vault security → Auto-lock, choose immediate locking on leavin
 | Optional sync | A separate user-configured Syncthing companion can mirror encrypted files; Solus has no sync engine. |
 
 Read [SECURITY.md](SECURITY.md) before migrating an existing vault. Back up and pause sync first. Changing the password does not revoke access through older headers.
+
+## Focused indexed search
+
+Natural-language queries remove conversational retrieval verbs and weak context words when a more specific subject is available. Search word/tag posting lists before selecting and ranking individual entries; terms with fewer matching entries receive more weight. For example, a therapy-agenda question requires a therapy-related word or tag (including therapist and counseling aliases), and prioritizes explicitly recorded discussion plans. An unmatched subject is never expanded to all notes. Subjectless questions require an explicit date or recent period; decision questions use the indexed decisions and respect any topic constraint. Ordinary searches send at most six matching entry excerpts to the model; explicit exhaustive searches retain bounded review batches. The answer reports the number of indexed candidates and excerpts sent.
+
+The catalog remains RAM-only: after locking, the first memory search must rebuild the local index from the encrypted daily files. Subsequent searches in the same unlocked session enumerate file metadata to detect changes and reuse unchanged postings, rather than retokenizing every note. No note contents are sent to a network service. Topic matching is heuristic, and the model can still miss relevant information; consult cited sources.
 
 ## Project scope and interoperability
 
