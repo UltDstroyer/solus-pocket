@@ -552,9 +552,10 @@ public class MainActivity extends Activity {
             String answer;List<MemoryIndex.Hit> hits=new ArrayList<>();
             try{
                 ZonedDateTime now=ZonedDateTime.now();MemoryIndex.SearchResult search=MemoryIndex.search(store.catalog(),q,now.toLocalDate());hits=search.hits;
-                if(hits.isEmpty())answer="I couldn't find any matching personal notes. Try a different term or add a tag to a note.";
+                if(search.needsSubject)answer="Specify a topic, person, keyword or date to search. Solus will not search your entire archive without a subject.";
+                else if(hits.isEmpty())answer=search.indexed?"No indexed entries matched your question. Try another keyword or add a tag to a note.":"No personal notes were found in that date range.";
                 else if(!NativeAI.LLM||!modelFiles[0].exists()){
-                    answer=search.total+" matching "+(search.topic?"entry candidates":"sources")+". No AI model is loaded; browse the matching sources below.";
+                    answer=search.total+(search.indexed?" indexed entry candidates":" dated sources")+". No AI model is loaded; browse the matching sources below.";
                 }else if(search.topic){
                     List<List<MemoryIndex.Hit>> batches=MemoryIndex.batches(hits,4400);
                     // Bound work per request; all candidates remain browsable even when inference is capped.
@@ -573,12 +574,13 @@ public class MainActivity extends Activity {
                         if(!part.equalsIgnoreCase("No relevant items in this batch."))results.add(part);
                         reviewed+=group.size();processed++;
                     }
-                    String coverage="AI reviewed "+reviewed+" of "+search.total+" matched entries ("+processed+" of "+batches.size()+" batches). Topic matching is approximate.";
+                    String coverage="AI reviewed "+reviewed+" of "+search.total+" indexed entries ("+processed+" of "+batches.size()+" batches). Topic matching is approximate.";
                     if(reviewed<search.total||failed||clipped)coverage+=" Coverage is incomplete: some entries were not reviewed in full. All matching source candidates remain below.";
                     answer=coverage+"\n\n"+(results.isEmpty()?"No relevant items were returned by the model.":String.join("\n\n",results));
                 }else{
                     String prompt=MemoryIndex.prompt(q,hits,now);answer=NativeAI.ask(modelFiles[0].getAbsolutePath(),prompt).trim();if(answer.isEmpty())answer="The model did not produce an answer. Please review the source notes.";
-                    if(search.total>hits.size())answer+="\n\nReviewed "+hits.size()+" of "+search.total+" matching sources.";
+                    if(search.indexed)answer+="\n\nKeyword/topic index: "+search.total+" matching "+(search.total==1?"entry":"entries")+"; "+hits.size()+" sent to the model.";
+                    else if(search.total>hits.size())answer+="\n\nReviewed "+hits.size()+" of "+search.total+" matching dated sources.";
                 }
             }catch(Exception e){answer="Couldn't complete the request: "+e.getMessage()+"\nThe source notes are still your most reliable record.";}
             List<MemoryIndex.Hit> finalHits=hits;String finalAnswer=answer;
