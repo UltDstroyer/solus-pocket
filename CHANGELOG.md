@@ -4,6 +4,11 @@
 
 See the [development roadmap](README.md#030-roadmap).
 
+## 0.2.6: customizable shortcuts and session timeout
+- Customize all four Memory shortcuts; one tap runs the saved prompt. Restore defaults before saving or cancel edits. The prompts are validated and encrypted with the vault master key in app-private storage, separately for each vault.
+- Settings → Vault security → Auto-lock offers immediate-on-leaving or 1, 5, 10 (default), 15, 30, 60-minute inactivity/away periods. Monotonic timing avoids wall-clock changes; check the deadline on return from background or the document picker. The last answer and source candidates stay in RAM until a new question or vault lock. Manual lock and process/activity destruction still clear them.
+- Centered unlock screen with Solus icon and a more compact password flow. No added permissions or changes to note format, vault password wrapping, or signing identity. Version code 9. Requires device testing of timer, lifecycle, unlock screen and shortcut editor.
+
 ## 0.2.5: recent interests
 - Replace the suggested identity question with “What have I been interested in recently?”.
 - Retrieve dated excerpts from the last seven calendar days, including today, without searching only for the word "interested". Ask the model to distinguish interests from obligations and cite recorded evidence.
