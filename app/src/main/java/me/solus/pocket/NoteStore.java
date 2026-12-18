@@ -20,6 +20,7 @@ final class NoteStore {
     static final class IndexedDay {
         final long modified,size;final String raw;final List<MemoryCatalog.Record> records;
         IndexedDay(Entry e,String raw,LocalDate day){this.modified=e.modified;this.size=e.size;this.raw=raw;records=MemoryCatalog.parse(day,raw);}
+        IndexedDay(Entry e,IndexedDay previous){modified=e.modified;size=e.size;raw=previous.raw;records=previous.records;}
     }
     final Context c;
     final SharedPreferences prefs;
@@ -125,34 +126,37 @@ final class NoteStore {
     MemoryCatalog catalog()throws IOException {synchronized(WRITE_LOCK){
         String root=prefs.getString("tree","");
         if(!root.equals(indexedTree)){indexedTree=root;indexedDays.clear();cachedCatalog=null;}
-        Set<LocalDate> seen=new HashSet<>();boolean changed=cachedCatalog==null;
+        Map<LocalDate,IndexedDay> nextDays=new HashMap<>(indexedDays);Set<LocalDate> seen=new HashSet<>();Map<LocalDate,List<MemoryCatalog.Record>> replacements=new HashMap<>();
         for(Entry e:notes()){
             LocalDate d;try{d=LocalDate.parse(e.name.substring(0,10));}catch(Exception ex){continue;}
-            seen.add(d);IndexedDay old=indexedDays.get(d);
+            seen.add(d);IndexedDay old=nextDays.get(d);
             if(old!=null&&e.modified>0&&e.size>=0&&old.modified==e.modified&&old.size==e.size)continue;
             String raw=readEncrypted(e.uri,"Daily/"+e.name);
-            if(old!=null&&raw.equals(old.raw)){indexedDays.put(d,new IndexedDay(e,raw,d));continue;}
-            indexedDays.put(d,new IndexedDay(e,raw,d));changed=true;
+            if(old!=null&&raw.equals(old.raw)){nextDays.put(d,new IndexedDay(e,old));continue;}
+            IndexedDay indexed=new IndexedDay(e,raw,d);nextDays.put(d,indexed);replacements.put(d,indexed.records);
         }
-        if(indexedDays.keySet().retainAll(seen))changed=true;
-        if(changed){MemoryCatalog next=new MemoryCatalog();for(Map.Entry<LocalDate,IndexedDay> e:indexedDays.entrySet())next.add(e.getKey(),e.getValue().records);next.linkLiteralMentions();cachedCatalog=next;}
+        nextDays.keySet().retainAll(seen);
+        Set<LocalDate> removed=cachedCatalog==null?new HashSet<>():new HashSet<>(cachedCatalog.dates.keySet());removed.removeAll(seen);
+        if(cachedCatalog==null){MemoryCatalog next=new MemoryCatalog();for(Map.Entry<LocalDate,IndexedDay> e:nextDays.entrySet())replacements.put(e.getKey(),e.getValue().records);next.addBatch(replacements,removed);cachedCatalog=next;}
+        else if(!removed.isEmpty()||!replacements.isEmpty()){MemoryCatalog next=new MemoryCatalog(cachedCatalog);next.addBatch(replacements,removed);cachedCatalog=next;}
+        indexedDays.clear();indexedDays.putAll(nextDays);
         return cachedCatalog;
     }}
     String readSummary(String name,String fingerprint)throws IOException {synchronized(WRITE_LOCK){
         requireReady();Entry folder=find(root(),"Summaries");if(folder==null)return null;
         Entry e=encrypted(folder.uri,name+".md");if(e==null)return null;
         String raw=readEncrypted(e.uri,"Summaries/"+name+".md");
-        String prefix="<!-- source:"+fingerprint+" -->\\n";
+        String prefix="<!-- source:"+fingerprint+" -->\n";
         return raw.startsWith(prefix)?raw.substring(prefix.length()):null;
     }}
     void writeSummary(String expected,String name,String fingerprint,String text)throws IOException {synchronized(WRITE_LOCK){
         requireReady();if(!activeTree().equals(expected))throw new IOException("Notes folder changed");
         Uri u=encryptedTarget(dir(root(),"Summaries"),name+".md");
-        String path="Summaries/"+name+".md",content="<!-- source:"+fingerprint+" -->\\n"+text.trim()+"\\n";writeEncrypted(u,path,content);
+        String path="Summaries/"+name+".md",content="<!-- source:"+fingerprint+" -->\n"+text.trim()+"\n";writeEncrypted(u,path,content);
         if(!readEncrypted(u,path).equals(content))throw new IOException("Summary write could not be verified");
     }}
     String readDate(LocalDate d)throws IOException {synchronized(WRITE_LOCK){
-        requireReady();Entry e=encrypted(daily(),d+".md");return e==null?"# "+d+"\\n":readEncrypted(e.uri,"Daily/"+d+".md");
+        requireReady();Entry e=encrypted(daily(),d+".md");return e==null?"# "+d+"\n":readEncrypted(e.uri,"Daily/"+d+".md");
     }}
     private File recovery(LocalDate d){File dir=new File(c.getFilesDir(),"recovery");dir.mkdirs();return new File(dir,d+".md.solus");}
     void saveConflictDraft(LocalDate d,String text)throws IOException{synchronized(WRITE_LOCK){
@@ -176,7 +180,7 @@ final class NoteStore {
         try{os=atomic.startWrite();encryptTo(new ByteArrayInputStream(bytes),os,path,MAX_NOTE_BYTES);atomic.finishWrite(os);}catch(IOException e){if(os!=null)atomic.failWrite(os);throw e;}
         Uri u=encryptedTarget(daily(),d+".md");writeEncrypted(u,path,text);
         if(!text.equals(readEncrypted(u,path)))throw new IOException("Note write could not be verified; encrypted recovery copy retained");
-        indexedDays.remove(d);cachedCatalog=null;backup.delete();
+        indexedDays.remove(d);backup.delete();
     }}
     boolean saveDateIfUnchanged(String expectedTree,LocalDate d,String expected,String text)throws IOException {
         synchronized(WRITE_LOCK){if(!activeTree().equals(expectedTree)||!readDate(d).equals(expected))return false;saveDate(d,text);return true;}
