@@ -2,7 +2,7 @@
 
 Solus Pocket is an offline-first Android memory assistant. It captures typed notes and voice memos, organizes them by date, and searches local notes without a model. Optional models run on-device for transcription, answers with source dates and on-demand summaries. There are no ads, accounts or telemetry. The Android app does not request Internet access.
 
-**Status:** 0.2.3 development baseline. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+**Status:** 0.2.4 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ Solus Pocket is an offline-first Android memory assistant. It captures typed not
 | --- | --- |
 | Android UI and scheduling | Native Java UI for capture, notes, memory, settings and reminders; Android jobs/alarms support queued transcription and optional Wi-Fi-based reminders. |
 | Storage and vault | Storage Access Framework document tree chosen by the user; encrypted Markdown, audio and summaries; app-private models, queues and temporary files. |
-| Retrieval | In-memory date/keyword catalog and bounded source excerpts. Retrieval works without a model. |
+| Retrieval | In-memory date, entry-level keyword and topic posting indexes; bounded excerpts and batched topic review. Retrieval works without a model. |
 | Inference | ARM64 C++ JNI bridges use llama.cpp for imported GGUF language models and whisper.cpp for speech recognition. No bundled weights. |
 | Optional sync | A separate user-configured Syncthing companion can mirror encrypted files; Solus has no sync engine. |
 
@@ -34,9 +34,9 @@ The only supported integration boundary with the separate Solus/ctx projects is 
 
 The password is an authorization boundary: an external process given the password can decrypt vault contents, so users should grant access only to software they trust. An older copy of a password-wrapped header may still permit access even after a password change; see [SECURITY.md](SECURITY.md).
 
-## Planned memory indexing and automatic tagging
+## Memory indexing and automatic tagging
 
-The current baseline already builds an in-memory hash index of normalized words to dates and supports explicit people/topic tags. The next version should extend it into an entry-level inverted index, not rely on scanning the full journal or supplying all notes to the language model.
+Version 0.2.4 implements the first phase: normalized word/tag posting lists map to entry IDs; recorded audio names and new typed-entry UUIDs supply stable identifiers. Legacy typed entries use date/time and occurrence order. Deterministic local rules classify note text into suggested topics such as book-idea, worldbuilding, research and academics. Browse Memory → Browse memory index → Suggested topics, or ask “What book ideas have I come up with?”. A `Tags:` line provides editable manual labels. Generated tags and the index are RAM-only, computed from encrypted notes; no derived plaintext files or additional permissions. On lock the cached catalog is dropped.
 
 - After a successful transcription or typed note, optionally run a user-selected local model to propose a bounded list of descriptive tags, entities and topics. Keep the original note authoritative, record whether tags are generated or manual, and allow corrections, custom tags and disabling automatic tagging.
 - Normalize tag aliases, case and inflected words (e.g., `book-idea`, `writing`, `novel`, `story concept`). Keep user-managed aliases and allow the query model to propose related search terms, without treating inferred labels as facts.
@@ -46,7 +46,7 @@ The current baseline already builds an in-memory hash index of normalized words 
 - For a query such as "What book ideas have I come up with?", expand to relevant tags/keywords, retrieve and rank matching individual entries, then let the local model review the selected evidence. An exhaustive query should process matches in bounded batches (or provide a paginated source list), deduplicate related ideas and cite recording dates/timestamps; identify incomplete coverage rather than claiming every idea was found.
 - Use synthetic fixtures to test tagging, synonym/alias lookup, index invalidation, long journals, retrieval recall, and bounded model context. Benchmark indexing cost, lookup latency and tokens used against a full-journal scan before claiming performance gains.
 
-Automatic tagging and entry-level retrieval are planned improvements; the existing version does not automatically classify every transcript.
+**Current limitations:** suggested tags are heuristic and may miss indirect ideas; automatic model-generated labels, user-managed aliases and per-tag overrides remain planned. Keyword and tag lookup is expected O(1) per hash key; selecting, ranking and review cost more. Each query checks provider metadata; on changed dates the catalog replaces affected postings and copies the prior snapshot without retokenizing unchanged notes. Topic searches expose the complete candidate list with 20-item pagination. The model reviews at most 16 bounded batches per request and reports how many candidates were reviewed; very long entries may be excerpted, model output may be incomplete, and cross-batch semantic deduplication is not guaranteed.
 
 ## First use
 1. Install the signed development APK. Enable installation from your file manager just for the install if Android asks.
@@ -125,7 +125,8 @@ The repository workflow checks regressions, builds an unsigned ARM64 APK and que
 - [ ] Audit native and Java security; add tests for ciphertext corruption, crash/interruption during migration and rotation of password wraps, lock/unlock timing, document providers and biometric invalidation.
 - [ ] Improve vault onboarding and model installation without adding automatic downloads, accounts or telemetry; explain model provenance, storage space and optional hash verification.
 - [ ] Review [Play target requirements](https://developer.android.com/google/play/requirements/target-sdk), permission declarations (especially background Wi-Fi/alarms), Data safety and the [privacy policy draft](PRIVACY-POLICY-DRAFT.md).
-- [ ] Implement automatic local transcript tagging and an incrementally maintained entry-level hash/inverted index, with encrypted derived metadata, editable labels and exhaustive batch retrieval for topic queries.
+- [x] First phase: rule-based transcript tagging, entry-level hash/inverted index, changed-day posting updates, editable manual tags and paginated topic retrieval.
+- [ ] Add optional model-assisted tag generation, user-managed aliases and tag overrides, encrypted persisted metadata if needed, continuing batch review, semantic deduplication and performance benchmarks.
 - [ ] Add an explicit voice-command mode alongside journaling, with validated local reminder actions, confirmation for ambiguous or destructive requests, and a separate command history; ordinary memos remain notes.
 - [ ] Plan the standalone cross-platform desktop edition, model selection, vault-format interoperability and the optional external read-only `ctx decrypt` interface. These are future capabilities, not requirements for publishing the existing Android beta.
 - [ ] Run a closed beta covering migration, recording, offline inference, reminders and signed updates before any production submission.
