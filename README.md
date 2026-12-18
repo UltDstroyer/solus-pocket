@@ -2,7 +2,7 @@
 
 Solus Pocket is an offline-first Android memory assistant. It captures typed notes and voice memos, organizes them by date, and searches local notes without a model. Optional models run on-device for transcription, answers with source dates and on-demand summaries. There are no ads, accounts or telemetry. The Android app does not request Internet access.
 
-**Status:** 0.2.4 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+**Status:** 0.2.5 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
 
 ## Architecture
 
@@ -35,6 +35,8 @@ The only supported integration boundary with the separate Solus/ctx projects is 
 The password is an authorization boundary: an external process given the password can decrypt vault contents, so users should grant access only to software they trust. An older copy of a password-wrapped header may still permit access even after a password change; see [SECURITY.md](SECURITY.md).
 
 ## Memory indexing and automatic tagging
+
+The Memory suggestion “What have I been interested in recently?” retrieves bounded dated excerpts from the last seven calendar days (including today) to identify interests rather than requiring literal keyword matches.
 
 Version 0.2.4 implements the first phase: normalized word/tag posting lists map to entry IDs; recorded audio names and new typed-entry UUIDs supply stable identifiers. Legacy typed entries use date/time and occurrence order. Deterministic local rules classify note text into suggested topics such as book-idea, worldbuilding, research and academics. Browse Memory → Browse memory index → Suggested topics, or ask “What book ideas have I come up with?”. A `Tags:` line provides editable manual labels. Generated tags and the index are RAM-only, computed from encrypted notes; no derived plaintext files or additional permissions. On lock the cached catalog is dropped.
 
