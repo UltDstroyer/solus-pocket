@@ -1,0 +1,58 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '26 9 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tests/run-tests.sh
+
+  android:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install versioned Android toolchain
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.1' 'ndk;27.2.12479018'
+      - name: Build unsigned ARM64 APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          inputs="$RUNNER_TEMP/solus-inputs"
+          bash ci/fetch-build-inputs.sh "$inputs"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" \
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.1" \
+          NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
+          ECJ_JAR="$inputs/ecj.jar" LLAMA_ROOT="$inputs/llama" \
+          WHISPER_ROOT="$inputs/whisper" CMAKE="$inputs/cmake/bin/cmake" \
+          UNSIGNED=1 ./build.sh
+          unzip -t build/aligned.apk
+
+  dependency-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: python3 ci/check-advisories.py
