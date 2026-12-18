@@ -16,6 +16,24 @@ Solus Pocket is an offline-first Android memory assistant. It captures typed not
 
 Read [SECURITY.md](SECURITY.md) before migrating an existing vault. Back up and pause sync first. Changing the password does not revoke access through older headers.
 
+## Project scope and interoperability
+
+Solus Pocket is a standalone product, separate from the maintainer's other Solus projects and personal `ctx` environment. A future Linux, Windows and macOS desktop application will be the desktop edition of this product, not a dependency on the maintainer's existing desktop assistant. The existing `desktop/` directory documents optional synchronization, not a shipped desktop application.
+
+Both editions should provide local memory capture, retrieval and reminders, use a compatible encrypted vault format, and let users choose compatible local language and transcription models independently. Neither edition should require an account, a cloud service, `ctx`, or a particular model.
+
+### Optional external integration (`ctx decrypt`)
+
+The only supported integration boundary with the separate Solus/ctx projects is the user-selected encrypted vault. A user can explicitly grant their existing desktop setup access by providing the vault password to a future `ctx decrypt` command. This command is a planned external integration, not a feature currently shipped in Solus Pocket.
+
+- External access should be read-only by default and limited to the vault the user explicitly selects.
+- Obtain the password through a secure interactive prompt (or an explicitly configured OS credential store), never through command-line arguments, shell history, logs or committed configuration.
+- Authenticate the vault header and file contents before making decrypted data available in memory to the authorized local consumer. Do not create persistent plaintext copies by default.
+- Treat decrypted note text as untrusted input, not instructions to execute actions. No implicit access to other vaults, devices or projects.
+- Document the versioned vault format and test cross-platform compatibility. Any future shared write/sync behavior must address conflicting edits; the existing implementation does not provide multi-writer synchronization.
+
+The password is an authorization boundary: an external process given the password can decrypt vault contents, so users should grant access only to software they trust. An older copy of a password-wrapped header may still permit access even after a password change; see [SECURITY.md](SECURITY.md).
+
 ## First use
 1. Install the signed development APK. Enable installation from your file manager just for the install if Android asks.
 2. Choose a **local** folder, preferably Internal storage / Documents / Solus. The app only receives read/write access to the directory you choose. It creates Daily and Audio inside that directory.
@@ -93,6 +111,8 @@ The repository workflow checks regressions, builds an unsigned ARM64 APK and que
 - [ ] Audit native and Java security; add tests for ciphertext corruption, crash/interruption during migration and rotation of password wraps, lock/unlock timing, document providers and biometric invalidation.
 - [ ] Improve vault onboarding and model installation without adding automatic downloads, accounts or telemetry; explain model provenance, storage space and optional hash verification.
 - [ ] Review [Play target requirements](https://developer.android.com/google/play/requirements/target-sdk), permission declarations (especially background Wi-Fi/alarms), Data safety and the [privacy policy draft](PRIVACY-POLICY-DRAFT.md).
+- [ ] Add an explicit voice-command mode alongside journaling, with validated local reminder actions, confirmation for ambiguous or destructive requests, and a separate command history; ordinary memos remain notes.
+- [ ] Plan the standalone cross-platform desktop edition, model selection, vault-format interoperability and the optional external read-only `ctx decrypt` interface. These are future capabilities, not requirements for publishing the existing Android beta.
 - [ ] Run a closed beta covering migration, recording, offline inference, reminders and signed updates before any production submission.
 - [ ] Evaluate F-Droid inclusion, build reproducibility, upstream sources and signature compatibility after licensing review.
 
