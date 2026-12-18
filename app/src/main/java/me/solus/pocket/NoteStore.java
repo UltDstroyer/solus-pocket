@@ -155,6 +155,34 @@ final class NoteStore {
         String path="Summaries/"+name+".md",content="<!-- source:"+fingerprint+" -->\n"+text.trim()+"\n";writeEncrypted(u,path,content);
         if(!readEncrypted(u,path).equals(content))throw new IOException("Summary write could not be verified");
     }}
+    // Per-vault settings in app-private storage; authenticated with the same vault master key.
+    String[] readShortcuts()throws IOException{synchronized(WRITE_LOCK){
+        requireReady();
+        String name=MemoryShortcuts.fileName(VaultSession.meta(activeTree()));
+        File f=new File(c.getFilesDir(),name);
+        android.util.AtomicFile atomic=new android.util.AtomicFile(f);
+        byte[] k=key();
+        try(InputStream in=atomic.openRead()){return MemoryShortcuts.read(in,k,name);}
+        catch(FileNotFoundException e){
+            if(!f.exists()&&!new File(f.getPath()+".bak").exists())return MemoryShortcuts.defaults();
+            throw e;
+        }finally{Arrays.fill(k,(byte)0);}
+    }}
+    void saveShortcuts(String expectedTree,long expectedEpoch,String[] prompts)throws IOException{synchronized(WRITE_LOCK){
+        requireReady();
+        if(!activeTree().equals(expectedTree)||VaultSession.epoch()!=expectedEpoch)throw new IOException("Vault changed; reopen the shortcut editor");
+        String[] valid=MemoryShortcuts.normalize(prompts);
+        String name=MemoryShortcuts.fileName(VaultSession.meta(activeTree()));
+        android.util.AtomicFile atomic=new android.util.AtomicFile(new File(c.getFilesDir(),name));
+        byte[] k=key();FileOutputStream out=null;
+        try{
+            out=atomic.startWrite();MemoryShortcuts.write(out,valid,k,name);atomic.finishWrite(out);out=null;
+            try(InputStream in=atomic.openRead()){
+                if(!Arrays.equals(valid,MemoryShortcuts.read(in,k,name)))throw new IOException("Shortcut save could not be verified");
+            }
+        }catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}
+        finally{Arrays.fill(k,(byte)0);}
+    }}
     String readDate(LocalDate d)throws IOException {synchronized(WRITE_LOCK){
         requireReady();Entry e=encrypted(daily(),d+".md");return e==null?"# "+d+"\n":readEncrypted(e.uri,"Daily/"+d+".md");
     }}
