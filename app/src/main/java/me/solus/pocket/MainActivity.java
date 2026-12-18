@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
         gap(body,12);add(body,button("Daily summary · today",()->summarize(LocalDate.now(),false)));gap(body,7);
         add(body,button("Weekly summary · last week",()->summarize(SummaryEngine.previousWeekStart(LocalDate.now()),true)));gap(body,7);
         add(body,button("Browse memory index",this::showIndex));gap(body,8);
-        gap(body,15);for(String example:new String[]{"What happened yesterday?","Who was I last week?","What book ideas have I come up with?","What decisions have I made recently?"}){add(body,button(example,()->{question.setText(example);ask(example);}));gap(body,7);}
+        gap(body,15);for(String example:new String[]{"What happened yesterday?","What have I been interested in recently?","What book ideas have I come up with?","What decisions have I made recently?"}){add(body,button(example,()->{question.setText(example);ask(example);}));gap(body,7);}
         if(!modelFiles[0].exists()){gap(body,10);detail("No language model imported. Date and keyword retrieval works without AI; import Qwen3 in Settings for summaries.");}
         if(!memoryAnswer.isEmpty()){section("Answer");TextView result=text(memoryAnswer,16,FG);result.setTextIsSelectable(true);add(body,result);}
         if(!memoryHits.isEmpty()){
