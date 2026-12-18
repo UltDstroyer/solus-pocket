@@ -2,9 +2,11 @@
 
 Solus Pocket is an offline-first Android memory assistant. It captures typed notes and voice memos, organizes them by date, and searches local notes without a model. Optional models run on-device for transcription, answers with source dates and on-demand summaries. There are no ads, accounts or telemetry. The Android app does not request Internet access.
 
-**Status:** 0.2.7 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+**Status:** 0.2.8 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
 
 ## Unlock and session timeout
+
+Solus remembers the last successful unlock method separately for each vault on this device. If fingerprint was last, the Android strong-biometric prompt opens automatically when the locked screen is visible. Canceling it leaves password unlock and the manual fingerprint button available, without an automatic retry loop. After upgrading, unlock with fingerprint once to establish the preference; a successful password unlock switches it back.
 
 In Settings → Vault security → Auto-lock, choose immediate locking on leaving or a 1, 5, 10 (default), 15, 30, or 60-minute idle/away period. Normal interaction renews the idle timer and leaving starts the selected away period. A user-initiated active recording can finish before locking. The latest Memory answer and source candidates stay in RAM when switching tabs or briefly leaving the app; a new question replaces them and locking clears them. Manual lock, closing/destroying the activity or restarting the process requires authentication again. If Android suspends the process, the deadline is checked before returning to the unlocked screen; a timed background callback may be delayed. Immediate mode retains the system document-picker exception.
 
@@ -14,7 +16,7 @@ In Settings → Vault security → Auto-lock, choose immediate locking on leavin
 | --- | --- |
 | Android UI and scheduling | Native Java UI for capture, notes, memory, settings and reminders; Android jobs/alarms support queued transcription and optional Wi-Fi-based reminders. |
 | Storage and vault | Storage Access Framework document tree chosen by the user; encrypted Markdown, audio and summaries; app-private models, queues and temporary files. |
-| Retrieval | In-memory date, entry-level keyword and topic posting indexes; bounded excerpts and batched topic review. Retrieval works without a model. |
+| Retrieval | Vault-encrypted per-day entry cache; in-memory date, keyword and topic posting indexes; bounded excerpts and batched topic review. Retrieval works without a model. |
 | Inference | ARM64 C++ JNI bridges use llama.cpp for imported GGUF language models and whisper.cpp for speech recognition. No bundled weights. |
 | Optional sync | A separate user-configured Syncthing companion can mirror encrypted files; Solus has no sync engine. |
 
@@ -24,7 +26,7 @@ Read [SECURITY.md](SECURITY.md) before migrating an existing vault. Back up and 
 
 Natural-language queries remove conversational retrieval verbs and weak context words when a more specific subject is available. Search word/tag posting lists before selecting and ranking individual entries; terms with fewer matching entries receive more weight. For example, a therapy-agenda question requires a therapy-related word or tag (including therapist and counseling aliases), and prioritizes explicitly recorded discussion plans. An unmatched subject is never expanded to all notes. Subjectless questions require an explicit date or recent period; decision questions use the indexed decisions and respect any topic constraint. Ordinary searches send at most six matching entry excerpts to the model; explicit exhaustive searches retain bounded review batches. The answer reports the number of indexed candidates and excerpts sent.
 
-The catalog remains RAM-only: after locking, the first memory search must rebuild the local index from the encrypted daily files. Subsequent searches in the same unlocked session enumerate file metadata to detect changes and reuse unchanged postings, rather than retokenizing every note. No note contents are sent to a network service. Topic matching is heuristic, and the model can still miss relevant information; consult cited sources.
+The first search or index browse builds an authenticated, versioned, vault-encrypted per-day cache in Android-private no-backup storage. After unlocking, Solus checks each day’s document identity, size, modification time and encrypted file ID before restoring its precomputed entries and rebuilding the in-memory posting maps. Warm searches check metadata and reuse unchanged records. New or changed days are decrypted and parsed individually; deleted days leave the active index. Missing metadata, invalid cache data or an incompatible version triggers source reindexing. Use Memory → Browse memory index → Rebuild index to force a fresh rebuild if externally synced changes are not detected. The cache never changes original notes, is not synced, and is not a plaintext copy. No note contents are sent to a network service. Topic matching is heuristic, and the model can still miss relevant information; consult cited sources.
 
 ## Project scope and interoperability
 
@@ -56,7 +58,7 @@ Version 0.2.4 implements the first phase: normalized word/tag posting lists map 
 - Normalize tag aliases, case and inflected words (e.g., `book-idea`, `writing`, `novel`, `story concept`). Keep user-managed aliases and allow the query model to propose related search terms, without treating inferred labels as facts.
 - Maintain hash-backed posting lists from normalized terms and tags to stable entry IDs (not merely dates). Token and tag lookup should take expected O(1) time per key; collecting, intersecting or ranking the postings costs additional time proportional to the candidates. Maintain a date index for range filters.
 - Incrementally index new entries and update postings when an entry is edited, corrected, deleted or re-imported. Reuse unchanged derived metadata, with a version/fingerprint for invalidation. If the local model is unavailable, literal keyword retrieval must still work.
-- Encrypt generated tags and persisted index data within the vault; only hold decrypted indexes in RAM during an unlocked session. Never place sensitive tags in cleartext filenames, logs or shared caches.
+- Encrypt generated tags and persisted index data with the vault key in device-local storage; only hold decrypted indexes in RAM during an unlocked session. Never place sensitive tags in cleartext filenames, logs or shared caches.
 - For a query such as "What book ideas have I come up with?", expand to relevant tags/keywords, retrieve and rank matching individual entries, then let the local model review the selected evidence. An exhaustive query should process matches in bounded batches (or provide a paginated source list), deduplicate related ideas and cite recording dates/timestamps; identify incomplete coverage rather than claiming every idea was found.
 - Use synthetic fixtures to test tagging, synonym/alias lookup, index invalidation, long journals, retrieval recall, and bounded model context. Benchmark indexing cost, lookup latency and tokens used against a full-journal scan before claiming performance gains.
 
