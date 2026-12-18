@@ -7,7 +7,7 @@ import java.util.regex.*;
 /** Edits one dated entry without touching its audio link or neighbouring entries. */
 final class NoteEdits {
     private static final Pattern HEADER=Pattern.compile("(?m)^## (\\d{2}:\\d{2})(?::\\d{2})?(?: — (?:Voice memo|Text entry))?[\\t ]*(?=\\r?$)");
-    private static final Pattern META=Pattern.compile("^\\s*(?:# \\d{4}-\\d{2}-\\d{2}|<!-- (?:voice:\\d+|\\d{4}-\\d{2}-\\d{2}T[^\\r\\n]*?) -->|\\[Audio\\]\\(\\.\\./Audio/\\d{4}-\\d{2}-\\d{2}/[^\\r\\n)]+\\))[\\t ]*$");
+    private static final Pattern META=Pattern.compile("^\\s*(?:# \\d{4}-\\d{2}-\\d{2}|<!-- (?:entry:[a-f0-9-]{36}|voice:\\d+|\\d{4}-\\d{2}-\\d{2}T[^\\r\\n]*?) -->|\\[Audio\\]\\(\\.\\./Audio/\\d{4}-\\d{2}-\\d{2}/[^\\r\\n)]+\\))[\\t ]*$");
     static final class Entry {
         final int start,end;
         final String time,section,body,metadata,editable,newline;
