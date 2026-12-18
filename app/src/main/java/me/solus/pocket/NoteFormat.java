@@ -11,12 +11,13 @@ final class NoteFormat {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
     private static final Pattern AUDIO_NAME = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2})_(\\d{2})-(\\d{2})-\\d{2}_\\d{3}_[A-Za-z0-9-]+\\.wav$");
     private static final Pattern HEADING = Pattern.compile("(?m)^## (\\d{2}:\\d{2})(?::\\d{2})?(?: — (?:Voice memo|Text entry))?[\\t ]*$");
-    private static final Pattern META = Pattern.compile("(?m)^<!-- (?:voice:\\d+|\\d{4}-\\d{2}-\\d{2}T[^\\n]*?) -->[\\t ]*\\n?");
+    private static final Pattern META = Pattern.compile("(?m)^<!-- (?:entry:[a-f0-9-]{36}|voice:\\d+|\\d{4}-\\d{2}-\\d{2}T[^\\n]*?) -->[\\t ]*\\n?");
     private static final Pattern AUDIO_LINK = Pattern.compile("(?m)^\\[Audio\\]\\(\\.\\./Audio/\\d{4}-\\d{2}-\\d{2}/[^\\n)]+\\)[\\t ]*\\n?");
     private static final Pattern DATE_HEADING = Pattern.compile("(?m)^# \\d{4}-\\d{2}-\\d{2}[\\t ]*\\n?");
 
     static String timestamp(ZonedDateTime time) { return CLOCK.format(time); }
     static String header(ZonedDateTime time) { return "## " + timestamp(time) + "\n"; }
+    static String entryHeader(ZonedDateTime time) { return header(time)+"<!-- entry:"+UUID.randomUUID()+" -->\n"; }
     static String audioLink(LocalDate day,String filename) { return "[Audio](../Audio/" + day + "/" + filename + ")"; }
     static String append(String note,String entry) {
         if (note.trim().isEmpty()) return entry.trim()+"\n";
