@@ -2,7 +2,11 @@
 
 Solus Pocket is an offline-first Android memory assistant. It captures typed notes and voice memos, organizes them by date, and searches local notes without a model. Optional models run on-device for transcription, answers with source dates and on-demand summaries. There are no ads, accounts or telemetry. The Android app does not request Internet access.
 
-**Status:** 0.2.5 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+**Status:** 0.2.6 development build. ARM64 Android 9+ (API 28), targeting API 35. Not available from Google Play or F-Droid.
+
+## Unlock and session timeout
+
+In Settings → Vault security → Auto-lock, choose immediate locking on leaving or a 1, 5, 10 (default), 15, 30, or 60-minute idle/away period. Normal interaction renews the idle timer and leaving starts the selected away period. A user-initiated active recording can finish before locking. The latest Memory answer and source candidates stay in RAM when switching tabs or briefly leaving the app; a new question replaces them and locking clears them. Manual lock, closing/destroying the activity or restarting the process requires authentication again. If Android suspends the process, the deadline is checked before returning to the unlocked screen; a timed background callback may be delayed. Immediate mode retains the system document-picker exception.
 
 ## Architecture
 
@@ -36,7 +40,9 @@ The password is an authorization boundary: an external process given the passwor
 
 ## Memory indexing and automatic tagging
 
-The Memory suggestion “What have I been interested in recently?” retrieves bounded dated excerpts from the last seven calendar days (including today) to identify interests rather than requiring literal keyword matches.
+Under **Memory → Shortcuts → Edit shortcuts**, customize all four one-tap prompts (up to 500 characters each). Save or restore the defaults; the four prompts are stored encrypted in app-private storage per vault, not synchronized.
+
+The default Memory shortcut “What have I been interested in recently?” retrieves bounded dated excerpts from the last seven calendar days (including today) to identify interests rather than requiring literal keyword matches.
 
 Version 0.2.4 implements the first phase: normalized word/tag posting lists map to entry IDs; recorded audio names and new typed-entry UUIDs supply stable identifiers. Legacy typed entries use date/time and occurrence order. Deterministic local rules classify note text into suggested topics such as book-idea, worldbuilding, research and academics. Browse Memory → Browse memory index → Suggested topics, or ask “What book ideas have I come up with?”. A `Tags:` line provides editable manual labels. Generated tags and the index are RAM-only, computed from encrypted notes; no derived plaintext files or additional permissions. On lock the cached catalog is dropped.
 
