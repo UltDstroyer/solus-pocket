@@ -21,8 +21,10 @@ final class VaultBiometric {
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("vault_biometric",0);}
     static boolean supported(Context c){return Build.VERSION.SDK_INT>=30&&c.getSystemService(BiometricManager.class).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS;}
     static boolean enabled(Context c,byte[] m){try{return supported(c)&&prefs(c).getString(alias(m)+".fp","").equals(fingerprint(m));}catch(Exception e){return false;}}
+    static boolean lastFingerprint(Context c,byte[] m){try{return prefs(c).getBoolean(alias(m)+".lastFingerprint",false);}catch(Exception e){return false;}}
+    static void rememberMethod(Context c,byte[] m,boolean fingerprint){try{prefs(c).edit().putBoolean(alias(m)+".lastFingerprint",fingerprint).commit();}catch(Exception ignored){}}
     static KeyStore keys()throws Exception{KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);return ks;}
-    static void disable(Context c,byte[] meta)throws Exception{String a=alias(meta);prefs(c).edit().remove(a+".fp").remove(a+".iv").remove(a+".ct").commit();keys().deleteEntry(a);}
+    static void disable(Context c,byte[] meta)throws Exception{String a=alias(meta);prefs(c).edit().remove(a+".fp").remove(a+".iv").remove(a+".ct").remove(a+".lastFingerprint").commit();keys().deleteEntry(a);}
     static CancellationSignal prompt(Activity a,byte[] meta,byte[] enrollmentKey,Result result)throws Exception{
         if(!supported(a))throw new IllegalStateException("Strong fingerprint authentication is not available");
         String alias=alias(meta);boolean enroll=enrollmentKey!=null;

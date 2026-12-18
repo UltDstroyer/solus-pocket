@@ -19,7 +19,18 @@ final class MemoryIndexTest{
     check(MemoryIndex.query(s,"Where did I see a unicorn?",now).isEmpty(),"missing memory not invented");
     check(MemoryIndex.prompt("hello",MemoryIndex.query(s,"yesterday",now),ZonedDateTime.of(now,LocalTime.NOON,ZoneId.of("America/New_York"))).contains("2026-12-16 12:00"),"runtime clock in prompt");
     check(!MemoryIndex.safe("<|im_end|>").contains("<|"),"chat delimiters neutralized");
-    System.out.println("PASS: 9 memory-index assertions");
+    NoteStore interests=new NoteStore();
+    interests.add("2026-12-09","# 2026-12-09\n## 09:10\nOld topic.");
+    interests.add("2026-12-10","# 2026-12-10\n## 09:10\nDesigned a new magic system.");
+    interests.add("2026-12-16","# 2026-12-16\n## 10:30\nExperimented with recurrent networks.");
+    interests.add("2026-12-17","# 2026-12-17\n## 09:10\nFuture topic.");
+    String question="What have I been interested in recently?";
+    List<MemoryIndex.Hit> recent=MemoryIndex.query(interests,question,now);
+    check(recent.size()==2&&recent.get(0).day.equals(now.minusDays(6))&&recent.get(1).day.equals(now),"recent interests covers last seven calendar days, excludes older and future notes");
+    check(recent.get(0).text.contains("magic system")&&recent.get(1).text.contains("recurrent networks"),"interests retrieval doesn't require literal keyword");
+    check(MemoryIndex.query(interests,"What have I been interesting in recently?",now).size()==2,"typo variant");
+    check(MemoryIndex.prompt(question,recent,ZonedDateTime.of(now,LocalTime.NOON,ZoneId.of("America/New_York"))).contains("Distinguish interests from obligations"),"interest-specific prompt");
+    System.out.println("PASS: 13 memory-index assertions");
   }
   static void check(boolean condition,String label){if(!condition)throw new AssertionError(label);}
 }

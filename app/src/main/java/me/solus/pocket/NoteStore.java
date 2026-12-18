@@ -14,13 +14,9 @@ import java.util.*;
 final class NoteStore {
     private static final Object WRITE_LOCK=new Object();
     static final int MAX_NOTE_BYTES=8*1024*1024;
-    private static String indexedTree="";
+    private static String indexedTree="",indexedScope="";
     private static MemoryCatalog cachedCatalog;
-    private static final Map<LocalDate,IndexedDay> indexedDays=new HashMap<>();
-    static final class IndexedDay {
-        final long modified,size;final String raw;final List<MemoryCatalog.Record> records;
-        IndexedDay(Entry e,String raw,LocalDate day){this.modified=e.modified;this.size=e.size;this.raw=raw;records=MemoryCatalog.parse(day,raw);}
-    }
+    private static final Map<LocalDate,PersistentMemoryIndex.Day> indexedDays=new HashMap<>();
     final Context c;
     final SharedPreferences prefs;
     NoteStore(Context c) {this.c=c.getApplicationContext(); prefs=this.c.getSharedPreferences("solus",0);}
@@ -122,37 +118,106 @@ final class NoteStore {
         for(Entry e:children(daily()))if(e.name.matches("\\d{4}-\\d{2}-\\d{2}\\.md\\.solus")&&!DocumentsContract.Document.MIME_TYPE_DIR.equals(e.mime))out.add(new Entry(e.name.substring(0,e.name.length()-EXT.length()),e.uri,e.mime,e.modified,e.size));
         out.sort((a,b)->b.name.compareTo(a.name));return out;
     }
-    MemoryCatalog catalog()throws IOException {synchronized(WRITE_LOCK){
-        String root=prefs.getString("tree","");
-        if(!root.equals(indexedTree)){indexedTree=root;indexedDays.clear();cachedCatalog=null;}
-        Set<LocalDate> seen=new HashSet<>();boolean changed=cachedCatalog==null;
+    private File indexDirectory(String scope){return new File(new File(c.getNoBackupFilesDir(),"memory-index"),scope);}
+    private android.util.AtomicFile indexFile(File folder,LocalDate d){return new android.util.AtomicFile(new File(folder,d+PersistentMemoryIndex.EXT));}
+    private void pruneIndex(File folder,Set<LocalDate> seen){
+        try{File[] files=folder.listFiles();if(files==null)return;
+            for(File f:files){String n=f.getName();if(n.length()<10||!n.substring(10).matches("\\.idx\\.solus(?:\\.(?:bak|new))?"))continue;
+                try{LocalDate d=LocalDate.parse(n.substring(0,10));if(!seen.contains(d))indexFile(folder,d).delete();}catch(RuntimeException ignored){}
+            }
+        }catch(RuntimeException ignored){}
+    }
+    private void invalidateIndexDay(LocalDate d){
+        indexedDays.remove(d);
+        try{indexFile(indexDirectory(PersistentMemoryIndex.scope(VaultSession.meta(activeTree()),activeTree())),d).delete();}catch(Exception ignored){}
+    }
+    MemoryCatalog catalog()throws IOException{return catalog(false);}
+    MemoryCatalog catalog(boolean force)throws IOException {synchronized(WRITE_LOCK){
+        requireReady();String root=activeTree(),scope=PersistentMemoryIndex.scope(VaultSession.meta(root),root);
+        File folder=indexDirectory(scope);
+        if(force||!root.equals(indexedTree)||!scope.equals(indexedScope)){indexedTree=root;indexedScope=scope;indexedDays.clear();cachedCatalog=null;}
+        if(force)pruneIndex(folder,Collections.emptySet());
+        Map<LocalDate,PersistentMemoryIndex.Day> nextDays=new HashMap<>(indexedDays);Set<LocalDate> seen=new HashSet<>();Map<LocalDate,List<MemoryCatalog.Record>> replacements=new HashMap<>();
         for(Entry e:notes()){
             LocalDate d;try{d=LocalDate.parse(e.name.substring(0,10));}catch(Exception ex){continue;}
-            seen.add(d);IndexedDay old=indexedDays.get(d);
-            if(old!=null&&e.modified>0&&e.size>=0&&old.modified==e.modified&&old.size==e.size)continue;
-            String raw=readEncrypted(e.uri,"Daily/"+e.name);
-            if(old!=null&&raw.equals(old.raw)){indexedDays.put(d,new IndexedDay(e,raw,d));continue;}
-            indexedDays.put(d,new IndexedDay(e,raw,d));changed=true;
+            if(!seen.add(d))throw new IOException("Duplicate dated note files");
+            PersistentMemoryIndex.Stamp stamp=new PersistentMemoryIndex.Stamp(e.uri.toString(),e.modified,e.size,null);
+            PersistentMemoryIndex.Day old=nextDays.get(d);
+            PersistentMemoryIndex.Day resolved=PersistentMemoryIndex.resolve(stamp,old,new PersistentMemoryIndex.Access(){
+                public PersistentMemoryIndex.Day restore()throws IOException{
+                    if(force)return null;
+                    byte[] k=key();try(InputStream in=indexFile(folder,d).openRead()){return PersistentMemoryIndex.read(in,k,scope,d);}finally{Arrays.fill(k,(byte)0);}
+                }
+                public byte[] sourceHeader()throws IOException{try(InputStream in=input(e.uri)){return PersistentMemoryIndex.header(in);}}
+                public PersistentMemoryIndex.Day rebuild()throws IOException{
+                    ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] header;
+                    try(BufferedInputStream in=new BufferedInputStream(input(e.uri))){in.mark(PersistentMemoryIndex.HEADER_BYTES);header=PersistentMemoryIndex.header(in);in.reset();decryptTo(in,out,"Daily/"+e.name,MAX_NOTE_BYTES);}
+                    String raw=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
+                    return new PersistentMemoryIndex.Day(d,stamp.withHeader(header),MemoryCatalog.parse(d,raw));
+                }
+                public void persist(PersistentMemoryIndex.Day day)throws IOException{
+                    if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create index directory");
+                    android.util.AtomicFile a=indexFile(folder,d);byte[] k=key();FileOutputStream os=null;
+                    try{os=a.startWrite();PersistentMemoryIndex.write(os,day,k,scope);a.finishWrite(os);os=null;}
+                    catch(IOException|RuntimeException ex){if(os!=null)a.failWrite(os);throw ex;}finally{Arrays.fill(k,(byte)0);}
+                }
+            });
+            nextDays.put(d,resolved);if(resolved!=old)replacements.put(d,resolved.records);
         }
-        if(indexedDays.keySet().retainAll(seen))changed=true;
-        if(changed){MemoryCatalog next=new MemoryCatalog();for(Map.Entry<LocalDate,IndexedDay> e:indexedDays.entrySet())next.add(e.getKey(),e.getValue().records);next.linkLiteralMentions();cachedCatalog=next;}
+        nextDays.keySet().retainAll(seen);
+        Set<LocalDate> removed=cachedCatalog==null?new HashSet<>():new HashSet<>(cachedCatalog.dates.keySet());removed.removeAll(seen);
+        if(cachedCatalog==null){MemoryCatalog next=new MemoryCatalog();for(Map.Entry<LocalDate,PersistentMemoryIndex.Day> e:nextDays.entrySet())replacements.put(e.getKey(),e.getValue().records);next.addBatch(replacements,removed);cachedCatalog=next;}
+        else if(!removed.isEmpty()||!replacements.isEmpty()){MemoryCatalog next=new MemoryCatalog(cachedCatalog);next.addBatch(replacements,removed);cachedCatalog=next;}
+        indexedDays.clear();indexedDays.putAll(nextDays);pruneIndex(folder,seen);
         return cachedCatalog;
+    }}
+    void deleteDate(LocalDate d)throws IOException{synchronized(WRITE_LOCK){
+        requireReady();Entry e=encrypted(daily(),d+".md");invalidateIndexDay(d);
+        if(e!=null&&!DocumentsContract.deleteDocument(c.getContentResolver(),e.uri))throw new IOException("Delete failed");
     }}
     String readSummary(String name,String fingerprint)throws IOException {synchronized(WRITE_LOCK){
         requireReady();Entry folder=find(root(),"Summaries");if(folder==null)return null;
         Entry e=encrypted(folder.uri,name+".md");if(e==null)return null;
         String raw=readEncrypted(e.uri,"Summaries/"+name+".md");
-        String prefix="<!-- source:"+fingerprint+" -->\\n";
+        String prefix="<!-- source:"+fingerprint+" -->\n";
         return raw.startsWith(prefix)?raw.substring(prefix.length()):null;
     }}
     void writeSummary(String expected,String name,String fingerprint,String text)throws IOException {synchronized(WRITE_LOCK){
         requireReady();if(!activeTree().equals(expected))throw new IOException("Notes folder changed");
         Uri u=encryptedTarget(dir(root(),"Summaries"),name+".md");
-        String path="Summaries/"+name+".md",content="<!-- source:"+fingerprint+" -->\\n"+text.trim()+"\\n";writeEncrypted(u,path,content);
+        String path="Summaries/"+name+".md",content="<!-- source:"+fingerprint+" -->\n"+text.trim()+"\n";writeEncrypted(u,path,content);
         if(!readEncrypted(u,path).equals(content))throw new IOException("Summary write could not be verified");
     }}
+    // Per-vault settings in app-private storage; authenticated with the same vault master key.
+    String[] readShortcuts()throws IOException{synchronized(WRITE_LOCK){
+        requireReady();
+        String name=MemoryShortcuts.fileName(VaultSession.meta(activeTree()));
+        File f=new File(c.getFilesDir(),name);
+        android.util.AtomicFile atomic=new android.util.AtomicFile(f);
+        byte[] k=key();
+        try(InputStream in=atomic.openRead()){return MemoryShortcuts.read(in,k,name);}
+        catch(FileNotFoundException e){
+            if(!f.exists()&&!new File(f.getPath()+".bak").exists())return MemoryShortcuts.defaults();
+            throw e;
+        }finally{Arrays.fill(k,(byte)0);}
+    }}
+    void saveShortcuts(String expectedTree,long expectedEpoch,String[] prompts)throws IOException{synchronized(WRITE_LOCK){
+        requireReady();
+        if(!activeTree().equals(expectedTree)||VaultSession.epoch()!=expectedEpoch)throw new IOException("Vault changed; reopen the shortcut editor");
+        String[] valid=MemoryShortcuts.normalize(prompts);
+        String name=MemoryShortcuts.fileName(VaultSession.meta(activeTree()));
+        android.util.AtomicFile atomic=new android.util.AtomicFile(new File(c.getFilesDir(),name));
+        byte[] k=key();FileOutputStream out=null;
+        try{
+            out=atomic.startWrite();MemoryShortcuts.write(out,valid,k,name);atomic.finishWrite(out);out=null;
+            try(InputStream in=atomic.openRead()){
+                if(!Arrays.equals(valid,MemoryShortcuts.read(in,k,name)))throw new IOException("Shortcut save could not be verified");
+            }
+        }catch(IOException|RuntimeException e){if(out!=null)atomic.failWrite(out);throw e;}
+        finally{Arrays.fill(k,(byte)0);}
+    }}
     String readDate(LocalDate d)throws IOException {synchronized(WRITE_LOCK){
-        requireReady();Entry e=encrypted(daily(),d+".md");return e==null?"# "+d+"\\n":readEncrypted(e.uri,"Daily/"+d+".md");
+        requireReady();Entry e=encrypted(daily(),d+".md");return e==null?"# "+d+"\n":readEncrypted(e.uri,"Daily/"+d+".md");
     }}
     private File recovery(LocalDate d){File dir=new File(c.getFilesDir(),"recovery");dir.mkdirs();return new File(dir,d+".md.solus");}
     void saveConflictDraft(LocalDate d,String text)throws IOException{synchronized(WRITE_LOCK){
@@ -174,9 +239,9 @@ final class NoteStore {
         String path="Daily/"+d+".md";
         File backup=recovery(d);android.util.AtomicFile atomic=new android.util.AtomicFile(backup);FileOutputStream os=null;
         try{os=atomic.startWrite();encryptTo(new ByteArrayInputStream(bytes),os,path,MAX_NOTE_BYTES);atomic.finishWrite(os);}catch(IOException e){if(os!=null)atomic.failWrite(os);throw e;}
-        Uri u=encryptedTarget(daily(),d+".md");writeEncrypted(u,path,text);
+        invalidateIndexDay(d);Uri u=encryptedTarget(daily(),d+".md");writeEncrypted(u,path,text);
         if(!text.equals(readEncrypted(u,path)))throw new IOException("Note write could not be verified; encrypted recovery copy retained");
-        indexedDays.remove(d);cachedCatalog=null;backup.delete();
+        backup.delete();
     }}
     boolean saveDateIfUnchanged(String expectedTree,LocalDate d,String expected,String text)throws IOException {
         synchronized(WRITE_LOCK){if(!activeTree().equals(expectedTree)||!readDate(d).equals(expected))return false;saveDate(d,text);return true;}
