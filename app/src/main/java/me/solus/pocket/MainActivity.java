@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
     MediaPlayer player; final File[] modelFiles=new File[2]; volatile String memoryAnswer=""; List<MemoryIndex.Hit> memoryHits=new ArrayList<>(); String memoryQuestion=""; boolean memoryWorking=false; int memorySourcePage=0;
     boolean vaultBusy=false,background=false,pickerOpen=false,lockPending=false;volatile boolean disposed=false;
     CancellationSignal biometricCancel;AlertDialog activeDialog;
+    final UnlockPromptPolicy unlockPromptPolicy=new UnlockPromptPolicy();
+    byte[] gateBiometricMeta;boolean resumed=false;
     final VaultLockTimer lockTimer=new VaultLockTimer();
     final Runnable autoLock=()->checkAutoLock();
     final Runnable lockRetry=()->{if(lockPending)lockVault();};
@@ -161,6 +163,7 @@ public class MainActivity extends Activity {
     }
     void gateDetail(String message){TextView t=text(message,14,MUTED);t.setGravity(Gravity.CENTER);add(body,t);gap(body,12);}
     void showGate(){
+        gateBiometricMeta=null;
         base("unlock","Solus vault",false);body.setGravity(Gravity.CENTER);
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_solus);logo.setContentDescription("Solus");
         LinearLayout.LayoutParams logoSize=new LinearLayout.LayoutParams(dp(72),dp(72));logoSize.gravity=Gravity.CENTER;body.addView(logo,logoSize);gap(body,12);
@@ -179,19 +182,27 @@ public class MainActivity extends Activity {
             EditText confirm=create?passwordInput("Confirm password"):null;
             if(create){add(body,confirm);gap(body,8);}
             add(body,accentButton(create?"Create encrypted vault":"Unlock",()->{
-                char[] p=takePassword(pass);
+                unlockPromptPolicy.manual();char[] p=takePassword(pass);
                 if(create){char[] q=takePassword(confirm);boolean match=Arrays.equals(p,q);Arrays.fill(q,'\0');if(!match){Arrays.fill(p,'\0');toast("Passwords do not match");return;}}
                 hideKeyboard();vaultBusy=true;showGate();
-                io.execute(()->{Exception failure=null;try{if(disposed)throw new IOException("Unlock cancelled");store.signIn(p,create);if(disposed)throw new IOException("Unlock cancelled");if(!store.hasLegacy())store.finishUnlock(false);}catch(Exception e){failure=e;store.lock();}finally{Arrays.fill(p,'\0');}
+                io.execute(()->{Exception failure=null;try{if(disposed)throw new IOException("Unlock cancelled");store.signIn(p,create);if(disposed)throw new IOException("Unlock cancelled");if(!store.hasLegacy())store.finishUnlock(false);VaultBiometric.rememberMethod(this,VaultSession.meta(store.activeTree()),false);}catch(Exception e){failure=e;store.lock();}finally{Arrays.fill(p,'\0');}
                     final Exception f=failure;final long completed=VaultSession.epoch();main.post(()->{vaultBusy=false;if(completed!=VaultSession.epoch()&&disposed)return;if(f!=null&&!disposed)fail(f);afterUnlock();});});
             }));
-            if(!create&&VaultBiometric.enabled(this,meta)){gap(body,12);add(body,button("Unlock with fingerprint",()->biometricUnlock(meta)));}
+            if(!create&&VaultBiometric.enabled(this,meta)){gateBiometricMeta=meta.clone();gap(body,12);add(body,button("Unlock with fingerprint",()->biometricUnlock(meta)));}
             gap(body,12);add(body,button("Choose a different folder",this::chooseFolder));
         }catch(Exception e){gateDetail(e.getMessage()==null?"Vault unavailable":e.getMessage());add(body,button("Choose a different folder",this::chooseFolder));}
+        main.post(this::maybeAutoFingerprint);
     }
+    void maybeAutoFingerprint(){
+        byte[] m=gateBiometricMeta;
+        boolean visible=resumed&&!background&&!pickerOpen&&!vaultBusy&&!lockPending&&!disposed&&!isFinishing()&&!isDestroyed()&&"unlock".equals(screen)&&hasWindowFocus()&&biometricCancel==null&&!store.ready();
+        if(!visible||m==null)return;
+        if(unlockPromptPolicy.claim(VaultBiometric.lastFingerprint(this,m),VaultBiometric.enabled(this,m),true))biometricUnlock(m);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)main.post(this::maybeAutoFingerprint);}
     void afterUnlock(){
         if(background||lockPending||isDestroyed()||isFinishing()){lockVault();return;}
-        if(store.ready()){resetAutoLock(false);TranscriptionQueue.wake(this);showCapture();}else showGate();
+        if(store.ready()){unlockPromptPolicy.reset();gateBiometricMeta=null;resetAutoLock(false);TranscriptionQueue.wake(this);showCapture();}else showGate();
     }
     void finishVault(boolean migrate){
         vaultBusy=true;showGate();
@@ -199,13 +210,15 @@ public class MainActivity extends Activity {
             main.post(()->{vaultBusy=false;if(completed!=VaultSession.epoch()&&disposed)return;if(f!=null&&!disposed)fail(f);afterUnlock();});});
     }
     void biometricUnlock(byte[] m){
+        if(biometricCancel!=null||vaultBusy||lockPending||disposed||background||!"unlock".equals(screen))return;
+        unlockPromptPolicy.manual();hideKeyboard();
         final String tree=store.activeTree();final long epoch=VaultSession.epoch();
         try{biometricCancel=VaultBiometric.prompt(this,m,null,(k,error)->{
             biometricCancel=null;
-            if(error!=null){fail(error);return;}
+            if(error!=null){if(epoch==VaultSession.epoch()&&!background&&!disposed)fail(error);return;}
             try{if(background||lockPending||epoch!=VaultSession.epoch()||!tree.equals(store.activeTree())||!Arrays.equals(m,store.envelope()))return;
                 if(k==null||k.length!=32)throw new IOException("Invalid fingerprint key");
-                VaultSession.open(tree,k,m);if(store.hasLegacy())showGate();else finishVault(false);
+                VaultSession.open(tree,k,m);VaultBiometric.rememberMethod(this,m,true);if(store.hasLegacy())showGate();else finishVault(false);
             }catch(Exception e){store.lock();fail(e);showGate();}finally{if(k!=null)Arrays.fill(k,(byte)0);}
         });}catch(Exception e){fail(e);}
     }
@@ -334,7 +347,7 @@ public class MainActivity extends Activity {
             gap(body,12);add(body,accentButton("Save note",()->{if(flushEdit())toast("Saved");}));
             gap(body,8);if(day.equals(LocalDate.now()))add(body,button("Done for today",()->{if(flushEdit()){HomeMonitor.done(this);toast("Daily reflection complete");}}));
             gap(body,8);add(body,button("Back to timeline",()->showTimeline(day)));
-            gap(body,12);add(body,button("Delete note",()->{if(busy||TranscriptionQueue.running()){toast("Wait for transcription to finish");return;}new AlertDialog.Builder(this).setTitle("Delete this note?").setMessage("The Markdown file will be deleted. Original audio recordings will remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(a,b)->{try{if(autosave!=null)main.removeCallbacks(autosave);NoteStore.Entry e=store.encrypted(store.daily(),day+".md");if(e!=null&&!DocumentsContract.deleteDocument(getContentResolver(),e.uri))throw new IOException("Delete failed");editDirty=false;showNotes("");}catch(Exception ex){fail(ex);}}).show();}));
+            gap(body,12);add(body,button("Delete note",()->{if(busy||TranscriptionQueue.running()){toast("Wait for transcription to finish");return;}new AlertDialog.Builder(this).setTitle("Delete this note?").setMessage("The Markdown file will be deleted. Original audio recordings will remain.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(a,b)->{try{if(autosave!=null)main.removeCallbacks(autosave);store.deleteDate(day);editDirty=false;showNotes("");}catch(Exception ex){fail(ex);}}).show();}));
         }catch(Exception ex){fail(ex);}
     }
     boolean flushEdit(){
@@ -417,17 +430,19 @@ public class MainActivity extends Activity {
         }));
         showDialog(dialog);
     }
-    void showIndex(){
+    void showIndex(){showIndex(false);}
+    void showIndex(boolean rebuild){
         if(!ensureFolder()||!flushEdit())return;
-        base("index","Memory index",false);detail("Indexing dated notes…");final long epoch=VaultSession.epoch();
+        base("index","Memory index",false);detail(rebuild?"Rebuilding encrypted index…":"Loading encrypted index…");final long epoch=VaultSession.epoch();
         analysisIO.execute(()->{
-            try{MemoryCatalog catalog=store.catalog();main.post(()->{if(store.ready()&&epoch==VaultSession.epoch()&&"index".equals(screen))renderIndex(catalog);});}
+            try{MemoryCatalog catalog=store.catalog(rebuild);main.post(()->{if(!disposed&&!lockPending&&store.ready()&&epoch==VaultSession.epoch()&&"index".equals(screen))renderIndex(catalog);});}
             catch(Exception e){main.post(()->fail(e));}
         });
     }
     void renderIndex(MemoryCatalog catalog){
         base("index","Memory index",false);
         detail("Dates, keywords and suggested topics are indexed automatically. Add @person, #topic, People: or Topics: to label memories. Suggested tags are computed from text, not written into your journal.");
+        add(body,button("Rebuild index",()->showIndex(true)));gap(body,12);
         section("People");if(catalog.people.isEmpty())detail("No explicit people tags yet.");
         for(Map.Entry<String,List<MemoryCatalog.Record>> e:catalog.people.entrySet())
             add(body,button(e.getKey()+" · "+e.getValue().size(),()->showIndexRecords(e.getKey(),e.getValue())));
@@ -857,7 +872,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);pickerOpen=false;if(store.ready()&&deadlinePassed())lockVault();if(result!=RESULT_OK||data==null||data.getData()==null)return;
         if(!"content".equals(data.getData().getScheme())){toast("Select a file using Android’s document picker");return;}
-        if(request==FOLDER){try{store.setTree(data.getData(),data.getFlags());lockVault();}catch(Exception e){fail(e);}}
+        if(request==FOLDER){try{store.setTree(data.getData(),data.getFlags());unlockPromptPolicy.reset();lockVault();}catch(Exception e){fail(e);}}
         else if(request==LLM_MODEL||request==STT_MODEL){if(ensureFolder())confirmModel(data.getData(),request==LLM_MODEL?0:1);else toast("Unlock and select the model again");}
     }
     @Override public void onRequestPermissionsResult(int req,String[] p,int[] grant){super.onRequestPermissionsResult(req,p,grant);
@@ -871,7 +886,7 @@ public class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){
-        super.onResume();background=false;HomeMonitor.foregroundVisible=true;if(store==null)return;
+        super.onResume();resumed=true;background=false;HomeMonitor.foregroundVisible=true;if(store==null)return;
         if(lockPending||store.ready()&&deadlinePassed()){lockVault();}
         else if(!store.ready()&&!vaultBusy&&!"unlock".equals(screen)){showGate();}
         else if(store.ready())resetAutoLock(false);
@@ -880,8 +895,9 @@ public class MainActivity extends Activity {
             try{startForegroundService(new Intent(this,HomeMonitor.class));}catch(Exception ignored){}
         }
         if(!lockPending&&store.ready()&&"reminders".equals(screen)&&recorder==null)showReminders();
+        main.post(this::maybeAutoFingerprint);
     }
-    @Override protected void onPause(){super.onPause();HomeMonitor.foregroundVisible=false;flushEdit();if(recorder!=null){stopRecording();}if(player!=null){player.release();player=null;}}
+    @Override protected void onPause(){resumed=false;super.onPause();HomeMonitor.foregroundVisible=false;flushEdit();if(recorder!=null){stopRecording();}if(player!=null){player.release();player=null;}}
     @Override protected void onStop(){
         super.onStop();background=true;
         if(biometricCancel!=null){biometricCancel.cancel();biometricCancel=null;}
@@ -893,7 +909,7 @@ public class MainActivity extends Activity {
         }else if(!pickerOpen)lockVault();
     }
     @Override protected void onDestroy(){
-        disposed=true;super.onDestroy();main.removeCallbacks(tick);main.removeCallbacks(autoLock);flushEdit();
+        resumed=false;disposed=true;super.onDestroy();main.removeCallbacks(tick);main.removeCallbacks(autoLock);flushEdit();
         // Activity destruction is not an unlocked session restore; never preserve answers in saved state.
         background=true;lockVault();
         if(lockPending){store.lock();lockPending=false;main.removeCallbacks(lockRetry);}
