@@ -4,6 +4,11 @@
 
 See the [development roadmap](README.md#030-roadmap).
 
+## 0.2.7: focused indexed retrieval
+- Remove conversational lookup verbs and de-prioritize generic words when the question contains a specific topic. Rank entry-level posting-list matches by term rarity, tag evidence and date; never fall back to the entire archive when a topic does not match.
+- Therapy-agenda queries require an indexed therapy term or tag, with therapist, counseling and psychotherapy aliases. Prioritize explicitly recorded discussion plans. Decision queries use the decisions index and preserve topic/date restrictions. Generic creative ideas alone no longer count as book ideas.
+- Answer prompts request only relevant, dated evidence in direct language. Show how many entries matched the index and how many excerpts went to the model. The RAM-only index still rebuilds after unlocking; no plaintext derived files, new permissions or data format changes. Version code 10.
+
 ## 0.2.6: customizable shortcuts and session timeout
 - Customize all four Memory shortcuts; one tap runs the saved prompt. Restore defaults before saving or cancel edits. The prompts are validated and encrypted with the vault master key in app-private storage, separately for each vault.
 - Settings → Vault security → Auto-lock offers immediate-on-leaving or 1, 5, 10 (default), 15, 30, 60-minute inactivity/away periods. Monotonic timing avoids wall-clock changes; check the deadline on return from background or the document picker. The last answer and source candidates stay in RAM until a new question or vault lock. Manual lock and process/activity destruction still clear them.
