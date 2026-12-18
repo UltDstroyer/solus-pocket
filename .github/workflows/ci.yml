@@ -32,17 +32,18 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Install versioned Android toolchain
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.1' 'ndk;27.2.12479018'
       - name: Build unsigned ARM64 APK
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           inputs="$RUNNER_TEMP/solus-inputs"
           bash ci/fetch-build-inputs.sh "$inputs"
-          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" \
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.1" \
-          NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
+          shopt -s nullglob
+          build_tools=("$inputs"/build-tools/*/aapt2)
+          test "${#build_tools[@]}" -eq 1
+          ANDROID_JAR="$inputs/platform/android-35/android.jar" \
+          BUILD_TOOLS="$(dirname "${build_tools[0]}")" \
+          NDK_ROOT="$inputs/ndk/android-ndk-r27c" \
           ECJ_JAR="$inputs/ecj.jar" LLAMA_ROOT="$inputs/llama" \
           WHISPER_ROOT="$inputs/whisper" CMAKE="$inputs/cmake/bin/cmake" \
           UNSIGNED=1 ./build.sh
