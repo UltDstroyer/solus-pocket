@@ -35,6 +35,12 @@ The default idle/away lock period is ten minutes rather than immediate backgroun
 
 Custom shortcuts are bounded, versioned and encrypted with the vault master key in device-private files identified by the authenticated vault ID; Android AtomicFile is used for replacement. Password changes preserve them because the master key and vault ID remain the same. They are not included in the synchronized note folder. Resetting shortcuts does not securely erase old filesystem copies. No new permissions. Device testing of the timer, exact UI lifecycle, and atomic writes remains required.
 
+## Persistent derived index and biometric preference (0.2.8)
+
+The local index shards are authenticated with the vault master key and a distinct logical path bound to the vault ID, document tree and day. AtomicFile replacement is best effort; unreadable, corrupt or incompatible shards are disposable. Shards include compact journal excerpts and derived tokens/tags, encrypted at rest and excluded from backup and folder sync. Day filenames, sizes and the last successful unlock-method preference are not secret. Locking clears the live catalog; JVM heap copies cannot be guaranteed erased. Cold cache restores compare provider metadata and the encrypted source file ID, not a full ciphertext scan; warm reuse relies on accurate document metadata. Externally modified files with unchanged metadata may require a manual Rebuild index. Deleted-date shards are pruned when the index refreshes; no secure-erase guarantee. Cache failures never replace source note data.
+
+The last successful unlock method is a preference only, not an authentication credential. Automatic prompting uses the same existing strong-biometric Keystore operation and never bypasses authentication. Unknown methods default to password; switching biometric enrollment or changing the password invalidates the old biometric wrap and preference. Auto-prompt is limited to one attempt per visible locked screen cycle. Device lifecycle and biometric hardware behavior still require testing.
+
 ## Open release blockers
 
 The dependency check found advisory matches for the pinned native libraries. See [the dependency review](DEPENDENCIES.md) for scope and next steps. Don’t redistribute this baseline as a production build or use untrusted models. No fix or reachability determination is implied by the repository import.
